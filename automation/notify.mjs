@@ -43,6 +43,12 @@ const daysLeft = e => { const d = expDate(e); return d ? Math.round((d - today) 
 const fmtExp = e => /^\d{4}$/.test(e) ? e : `${+e.slice(5, 7)}/${e.slice(2, 4)}`;
 const showImg = i => { const f = (i.lots || []).filter(l => l.qty > 0).sort((a, b) => (expDate(a.exp) || 9e15) - (expDate(b.exp) || 9e15))[0]; return (f?.code && (i.kinds || {})[f.code]?.img) || i.img || ''; };
 const qtyOf = i => (i.lots || []).reduce((a, l) => a + (+l.qty || 0), 0);
+// the unit each count is in (set on the item card): "2 boxes", "1 bottle"
+const UNITS = { bag: 'bags', bar: 'bars', bottle: 'bottles', box: 'boxes', bucket: 'buckets', bundle: 'bundles', can: 'cans', '#10 can': '#10 cans',
+  canister: 'canisters', carton: 'cartons', case: 'cases', 'case pack': 'case packs', container: 'containers', cup: 'cups', gallon: 'gallons', jar: 'jars',
+  jug: 'jugs', loaf: 'loaves', pack: 'packs', package: 'packages', packet: 'packets', piece: 'pieces', pouch: 'pouches', roll: 'rolls', sack: 'sacks',
+  sleeve: 'sleeves', 'spray can': 'spray cans', stick: 'sticks', tube: 'tubes', tub: 'tubs', tray: 'trays', barrel: 'barrels', pound: 'pounds', each: 'each' };
+const cnt = (i, n) => i.unit && UNITS[i.unit] ? `${n} ${n === 1 ? i.unit : UNITS[i.unit]}` : `${n}`;
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 const meta = (await hRef.get()).data() || {};
@@ -92,11 +98,11 @@ if (due) {
     const rows = need.filter(i => (i.store || 'costco') === k).sort((a, b) => a.name.localeCompare(b.name));
     if (!rows.length) continue;
     inner += `<div style="font:italic 600 20px Georgia,serif;margin:18px 0 4px">${name}</div><table width="100%" cellspacing="0">` +
-      rows.map(i => rowHTML(showImg(i), i.name, `have ${qtyOf(i)} · need ${(i.par ?? 1) - qtyOf(i)}${i.loc ? ' · ' + esc(where(i.loc)) : ''}`, q(i.name))).join('') + '</table>';
+      rows.map(i => rowHTML(showImg(i), i.name, `have ${esc(cnt(i, qtyOf(i)))} · need ${esc(cnt(i, (i.par ?? 1) - qtyOf(i)))}${i.loc ? ' · ' + esc(where(i.loc)) : ''}`, q(i.name))).join('') + '</table>';
   }
   const soon = soonList();
   if (soon.length) inner += `<div style="font:italic 600 20px Georgia,serif;margin:22px 0 4px;color:#c9566f">Use soon</div><table width="100%" cellspacing="0">` +
-    soon.map(({ i, l, n }) => rowHTML(showImg(i), i.name, `${n < 0 ? 'expired' : 'expires'} ${fmtExp(l.exp)} · ${l.qty} there${i.loc ? ' · ' + esc(where(i.loc)) : ''}`)).join('') + '</table>';
+    soon.map(({ i, l, n }) => rowHTML(showImg(i), i.name, `${n < 0 ? 'expired' : 'expires'} ${fmtExp(l.exp)} · ${esc(cnt(i, +l.qty))} there${i.loc ? ' · ' + esc(where(i.loc)) : ''}`)).join('') + '</table>';
   await mail(`Shopping list · ${need.length} item${need.length === 1 ? '' : 's'}`, shell('Shopping list', inner));
   await push({ title: 'Shopping list is ready ✿', body: `${need.length} thing${need.length === 1 ? '' : 's'} to pick up`, url: './?view=shop', tag: 'report' });
   await hRef.set({ reportRequested: false, ...(meta.reportRequested || FORCE ? {} : { lastReport: todayStr }) }, { merge: true });
@@ -109,7 +115,7 @@ if (meta.lastExpiryCheck !== todayStr && hour >= Math.min(+(meta.reportHour ?? 8
   const fresh = soonList().filter(({ i, l }) => !alerted[`${i.id}|${l.exp}`]);
   if (fresh.length) {
     const inner = `<p>These are within a month of their date — time to use them up.</p><table width="100%" cellspacing="0">` +
-      fresh.map(({ i, l, n }) => rowHTML(showImg(i), i.name, `${n < 0 ? 'expired' : n + ' days left ·'} ${fmtExp(l.exp)} · ${l.qty} there${i.loc ? ' · ' + esc(where(i.loc)) : ''}`)).join('') + '</table>';
+      fresh.map(({ i, l, n }) => rowHTML(showImg(i), i.name, `${n < 0 ? 'expired' : n + ' days left ·'} ${fmtExp(l.exp)} · ${esc(cnt(i, +l.qty))} there${i.loc ? ' · ' + esc(where(i.loc)) : ''}`)).join('') + '</table>';
     await mail(`Use soon: ${fresh.slice(0, 3).map(x => x.i.name).join(', ')}${fresh.length > 3 ? '…' : ''}`, shell('Use these soon', inner));
     await push({ title: fresh.length === 1 ? `${fresh[0].i.name} expires soon` : `${fresh.length} things expire soon`,
       body: fresh.slice(0, 4).map(x => `${x.i.name} (${fmtExp(x.l.exp)})`).join(', '), badge: soonList().length, tag: 'expiry' });
