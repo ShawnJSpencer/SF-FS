@@ -89,13 +89,41 @@ function soonList(maxDays = 31) {
   return out.sort((a, b) => a.n - b.n);
 }
 
+/* How much each item really gets used, from the history log: "used one" events over the last six
+   months, recent ones counting more (a use 45 days ago counts half). */
+async function usageByItem() {
+  const now = Date.now(), since = now - 183 * 864e5, m = new Map();
+  try {
+    const snap = await db.collection(`households/${H}/log`).where('t', '>=', since).get();
+    for (const d of snap.docs) {
+      const e = d.data(); if (e.type !== 'out' || !e.id) continue;
+      const age = (now - e.t) / 864e5, q = Math.abs(+e.qty || 1), u = m.get(e.id) || { score: 0, recent: 0 };
+      u.score += q * Math.pow(.5, age / 45); if (age <= 91) u.recent += q; m.set(e.id, u);
+    }
+  } catch (err) { console.warn('history unavailable:', err.message); }
+  return m;
+}
+
 /* ── Weekly shopping report ── */
 const due = FORCE || meta.reportRequested || (dow === +(meta.reportDay ?? 6) && hour >= +(meta.reportHour ?? 8) && meta.lastReport !== todayStr);
 if (due) {
   const need = items.filter(i => qtyOf(i) < (i.par ?? 1));
   let inner = need.length ? '' : '<p>Everything is stocked ✿</p>';
+  // Top priority: the things you actually go through that are out or running low — out first, then most used
+  const usage = await usageByItem(), use = i => usage.get(i.id) || { score: 0, recent: 0 };
+  const pri = need.filter(i => use(i).score >= 1.5)
+    .sort((a, b) => (qtyOf(a) > 0) - (qtyOf(b) > 0) || use(b).score - use(a).score).slice(0, 12);
+  const priIds = new Set(pri.map(i => i.id));
+  if (pri.length) {
+    inner += `<div style="font:italic 600 22px Georgia,serif;margin:6px 0 2px;color:#c9566f">Top priority</div>
+      <div style="font-size:13px;color:#a08890;margin-bottom:4px">What you use most that's out or running low</div><table width="100%" cellspacing="0">` +
+      pri.map(i => { const [sname, q] = STORES[i.store || 'costco'] || STORES.costco, u = use(i), have = qtyOf(i);
+        return rowHTML(showImg(i), i.name, `${have ? 'have ' + esc(cnt(i, have)) : '<b style="color:#c9566f">out</b>'} · need ${esc(cnt(i, (i.par ?? 1) - have))} · used ${esc(cnt(i, u.recent))} in 3 months · ${esc(sname)}`, q(i.name)); }).join('') + '</table>';
+    if (need.length > pri.length) inner += `<div style="font:italic 600 18px Georgia,serif;margin:26px 0 0;color:#8a6f77">Everything else that's low</div>
+      <div style="font-size:13px;color:#a08890">Not used much lately — fill when it's convenient</div>`;
+  }
   for (const [k, [name, q]] of Object.entries(STORES)) {
-    const rows = need.filter(i => (i.store || 'costco') === k).sort((a, b) => a.name.localeCompare(b.name));
+    const rows = need.filter(i => (i.store || 'costco') === k && !priIds.has(i.id)).sort((a, b) => a.name.localeCompare(b.name));
     if (!rows.length) continue;
     inner += `<div style="font:italic 600 20px Georgia,serif;margin:18px 0 4px">${name}</div><table width="100%" cellspacing="0">` +
       rows.map(i => rowHTML(showImg(i), i.name, `have ${esc(cnt(i, qtyOf(i)))} · need ${esc(cnt(i, (i.par ?? 1) - qtyOf(i)))}${i.loc ? ' · ' + esc(where(i.loc)) : ''}`, q(i.name))).join('') + '</table>';
@@ -103,10 +131,10 @@ if (due) {
   const soon = soonList();
   if (soon.length) inner += `<div style="font:italic 600 20px Georgia,serif;margin:22px 0 4px;color:#c9566f">Use soon</div><table width="100%" cellspacing="0">` +
     soon.map(({ i, l, n }) => rowHTML(showImg(i), i.name, `${n < 0 ? 'expired' : 'expires'} ${fmtExp(l.exp)} · ${esc(cnt(i, +l.qty))} there${i.loc ? ' · ' + esc(where(i.loc)) : ''}`)).join('') + '</table>';
-  await mail(`Shopping list · ${need.length} item${need.length === 1 ? '' : 's'}`, shell('Shopping list', inner));
-  await push({ title: 'Shopping list is ready ✿', body: `${need.length} thing${need.length === 1 ? '' : 's'} to pick up`, url: './?view=shop', tag: 'report' });
+  await mail(`Shopping list · ${pri.length ? pri.length + ' top priority · ' : ''}${need.length} item${need.length === 1 ? '' : 's'}`, shell('Shopping list', inner));
+  await push({ title: 'Shopping list is ready ✿', body: pri.length ? `${pri.length} top priority, ${need.length} in all` : `${need.length} thing${need.length === 1 ? '' : 's'} to pick up`, url: './?view=shop', tag: 'report' });
   await hRef.set({ reportRequested: false, ...(meta.reportRequested || FORCE ? {} : { lastReport: todayStr }) }, { merge: true });
-  console.log('report sent:', need.length, 'items');
+  console.log('report sent:', need.length, 'items,', pri.length, 'top priority');
 }
 
 /* ── Expiration alerts (once a day) ── */
