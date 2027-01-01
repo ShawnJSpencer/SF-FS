@@ -1,7 +1,7 @@
 // SF-FS · Spencer Family Food Storage
 const CFG = window.SFFS_CONFIG || {};
 const SEED = window.SFFS_SEED;
-const VERSION = '2.8.0';
+const VERSION = '2.9.0';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -461,7 +461,10 @@ function render() {
   soon.sort((a, b) => a.n - b.n);
   const soonEl = $('#soon');
   soonEl.classList.toggle('hidden', !soon.length || !!q);
-  soonEl.innerHTML = `<h3><button class="soonall" data-usesoon>Use soon <span>see all ›</span></button></h3><div class="row">${soon.map(({ it, l, n }) =>
+  const nSoon = new Set(soon.map(s => s.it.id)).size;
+  soonEl.innerHTML = BIG()   // Big & simple: one plain button instead of a sideways-scrolling strip
+    ? `<button class="bigsoon" data-usesoon><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4.5l3 2M9 2.5h6"/></svg>${nSoon} thing${nSoon === 1 ? '' : 's'} to use soon<i>›</i></button>`
+    : `<h3><button class="soonall" data-usesoon>Use soon <span>see all ›</span></button></h3><div class="row">${soon.map(({ it, l, n }) =>
     `<button class="chip" data-open="${it.id}">${pic(it, '')}<span><b>${esc(it.name)}</b><small>${n < 0 ? 'expired ' + fmtExp(l.exp) : fmtLeft(l.exp)}</small></span></button>`).join('')}</div>`;
   // nav
   $('#cats').innerHTML = catGroups().map(g => g.map(c => `<button data-cat="${c.id}" class="${c.id === activeCat ? 'on' : ''}">${esc(c.name)}</button>`).join('')).join('<span class="sep" aria-hidden="true">•</span>');
@@ -483,11 +486,16 @@ function render() {
   $('#shopBadge').textContent = need; $('#shopBadge').classList.toggle('hidden', !need);
   if ('setAppBadge' in navigator) { soon.length ? navigator.setAppBadge(soon.length).catch(() => {}) : navigator.clearAppBadge?.().catch(() => {}); }
 }
+// Big & simple: one plain line under the name ("4 bottles", "2 boxes · need 1 more", "None left · need 2")
+function bigCount(it, q) {
+  const par = it.par ?? 1, have = q ? `${q} ${it.unit ? esc(unitWord(it.unit, q)) : 'on hand'}` : 'None left';
+  return q < par ? `${have} · need ${par - q} more` : have;
+}
 function row(it) {
   const q = qtyOf(it), s = soonest(it), n = s ? daysLeft(s.exp) : Infinity;
   const cls = q === 0 ? 'out' : q < (it.par ?? 1) ? 'low' : '';
   return `<button class="item ${cls}" data-open="${it.id}">${pic(it)}
-    <span><div class="nm">${esc(it.name)}</div><div class="meta">${query.trim() && matchHint(it, query) ? `<span class="hit">${esc(matchHint(it, query))}</span>` : ''}${it.loc ? `<span class="loc">${esc(it.loc)}</span>` : ''}${(it.codes || []).length > 1 ? `<span>${it.codes.length} kinds</span>` : ''}${it.brand ? `<span>${esc(it.brand)}</span>` : ''}</div></span>
+    <span><div class="nm">${esc(it.name)}</div><div class="bq">${bigCount(it, q)}</div><div class="meta">${query.trim() && matchHint(it, query) ? `<span class="hit">${esc(matchHint(it, query))}</span>` : ''}${it.loc ? `<span class="loc">${esc(it.loc)}</span>` : ''}${(it.codes || []).length > 1 ? `<span>${it.codes.length} kinds</span>` : ''}${it.brand ? `<span>${esc(it.brand)}</span>` : ''}</div></span>
     <span class="q"><div class="n">${q}<span class="par"> / ${it.par ?? 1}</span></div><div class="e ${n <= SOON ? 'soon' : ''}">${s ? (n < 0 ? 'expired' : 'exp ' + fmtExp(s.exp)) : ''}</div></span></button>`;
 }
 document.addEventListener('click', e => {
@@ -518,6 +526,7 @@ function markCat(id) {
   });
 }
 const wide = () => innerWidth >= 700;   // category cards in columns
+const BIG = () => document.documentElement.classList.contains('big');   // Big & simple is on for this device
 function jumpToCat(id) {
   const sec = $('#cat-' + id); if (!sec) return;
   if (wide()) { sec.classList.remove('glow'); void sec.offsetWidth; sec.classList.add('glow'); }
@@ -551,7 +560,7 @@ window.visualViewport?.addEventListener('resize', () => setTimeout(settle, 60));
 function layoutCards() {
   const list = $('#list'), secs = $$('section.cat', list);
   if (!wide() || !secs.length) { list.classList.remove('cols'); return; }
-  const n = Math.max(1, Math.floor((list.clientWidth + 20) / (280 + 20)));
+  const n = Math.max(1, Math.floor((list.clientWidth + 20) / ((BIG() ? 460 : 280) + 20)));
   list.classList.add('cols');
   const cols = Array.from({ length: n }, () => { const c = document.createElement('div'); c.className = 'col'; return c; });
   list.replaceChildren(...cols);
@@ -1547,6 +1556,10 @@ function openSettings() {
     <p class="note" id="stDupNote">${(() => { const n = findCopies().length; return n ? `${n} pair${n === 1 ? '' : 's'} of items look like the same thing.` : 'No copies found right now.'; })()}</p>
     <button class="link flourish" id="stTidy">look for copies</button>
 
+    <div class="setsec">Easier to see</div>
+    <p class="note">${BIG() ? '<b>Big &amp; simple is on for this device.</b> ' : ''}Big &amp; simple makes the words much larger and puts one thing on each line, for anyone with trouble reading small print. It changes only this device.</p>
+    <button class="link ${BIG() ? 'big flourish' : ''}" id="stBig">${BIG() ? 'turn off Big & simple' : 'turn on Big & simple…'}</button>
+
     <div class="setsec">Backup</div>
     <div class="acts" style="justify-content:flex-start;gap:24px;margin-top:4px"><button class="link" id="stExport">download a backup</button><button class="link" id="stImport">restore a backup</button></div>
 
@@ -1625,6 +1638,14 @@ function openSettings() {
   });
   $('#stTidy', body).onclick = openTidy;
   $('#stSiri', body).onclick = () => window.SFFS.openSiri?.();
+  $('#stBig', body).onclick = () => {
+    const on = !BIG();
+    if (on && !confirm('Turn on Big & simple on this device?\n\nEverything gets much bigger and simpler. You can turn it off again here in Settings → Easier to see.')) return;
+    dev.set('big', on); document.documentElement.classList.toggle('big', on);
+    render(); openSettings();
+    setTimeout(() => $('#stBig')?.scrollIntoView({ block: 'center' }), 350);
+    toast(on ? 'Big & simple is on ✿' : 'Back to regular size');
+  };
   $('#stExport', body).onclick = () => { const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify({ meta: DB.meta, items: [...DB.items.values()] }, null, 1)], { type: 'application/json' }));
     a.download = `food-storage-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };

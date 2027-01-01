@@ -16,6 +16,7 @@
 (function(){try{var g=function(k){try{return JSON.parse(localStorage.getItem('sffs-dev-'+k))}catch(e){return null}};
 var S=window.SFFS_STYLES,st=S.byId(g('style')||'floral'),c=S.resolveColor(st.id,g('theme')||st.colors[0][0]),splash=g('splash')!==false,bar=S.barColors(st.id,c[0]);
 var r=document.documentElement;r.setAttribute('data-style',st.id);r.setAttribute('data-theme',c[0]);if(splash)r.className+=' splashing';
+if(g('big')===true)r.className+=' big';   /* Big & simple: only ever on when turned on in Settings on this device */
 document.querySelector('meta[name=theme-color]').setAttribute('content',splash?bar[1]:bar[0]);
 /* dark styles: let the page paint behind the iPhone status bar (white clock/battery over our own dark color) */
 if(st.dark)document.querySelector('meta[name=apple-mobile-web-app-status-bar-style]').setAttribute('content','black-translucent');}catch(e){}})();
@@ -560,6 +561,85 @@ html.splashing,html.splashing body{background:var(--splash)}
   #soon .chip{box-shadow:none;background:none;padding:6px 0;border-radius:0;border-bottom:1px dashed var(--soft)}
   #soon .chip:last-child{border-bottom:0}
   .cats{margin:6px 0 0;padding:10px 0 8px}
+}
+
+/* ══ Big & simple (Settings → Easier to see; this device only, off unless someone turns it on) ══
+   Bigger letters, darker words, one thing per line. Pop-up cards are scaled up as a whole, so their
+   text re-wraps to fit instead of running into pictures or buttons. */
+html.big{--muted:color-mix(in srgb,var(--ink) 78%,var(--bg))}
+html.big body{font-size:20px}
+html.big header h1{font-size:32px}
+html.big header .logo{width:52px;height:52px}
+html.big header .sync{font-size:15px}
+html.big .search{border:2px solid var(--accent2);border-radius:16px;background:var(--card);padding:10px 14px;margin:12px 0 8px}
+html.big .search input{font-size:22px;font-weight:600}
+html.big .qx{width:36px;height:36px;font-size:16px}
+html.big .cats{gap:22px}
+html.big .cats button{font-size:23px;color:var(--ink);opacity:.75}
+html.big .cats button.on{opacity:1;font-weight:700}
+html.big section.cat h2{font-size:30px;flex-wrap:wrap}
+html.big section.cat h2 small{font-size:16px}
+html.big .items{gap:12px}
+html.big .item{display:grid;grid-template-columns:72px 1fr;gap:14px;background:var(--card);border:0;border-radius:20px;padding:12px 14px;
+  box-shadow:0 1px 0 var(--soft),0 8px 20px -16px var(--ink)}
+html.big .item.out{opacity:1}
+html.big .item.low,html.big .item.out{box-shadow:0 0 0 3px var(--warn) inset}
+html.big .item .thumb{width:72px;height:72px;border-radius:16px}
+html.big .item .nm{font-size:24px;font-weight:700;line-height:1.15;overflow-wrap:anywhere}
+html.big .item .meta,html.big .item .q{display:none}
+html.big .bq{display:block;font-size:22px;font-weight:700;margin-top:4px}
+html.big .item.low .bq,html.big .item.out .bq{color:var(--warn)}
+.bq{display:none}
+html.big .bigsoon{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--card);border:3px solid var(--warn);border-radius:20px;
+  padding:14px 16px;font-size:21px;font-weight:700;color:var(--ink)}
+html.big .bigsoon svg{width:30px;height:30px;flex:none;fill:none;stroke:var(--warn);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+html.big .bigsoon i{margin-left:auto;font-style:normal;color:var(--warn);font-size:28px}
+html.big .dock{padding:6px 10px calc(10px + env(safe-area-inset-bottom));align-items:center}
+html.big .dock .ic{width:64px;font-size:15px;color:var(--ink)}
+html.big .dock .ic svg{width:34px;height:34px;stroke-width:1.9}
+html.big .badge{font-size:13px;min-width:22px;height:22px;border-radius:11px;margin:-6px 0 0 30px}
+html.big .scanbar{background:var(--accent);border-radius:20px;padding:10px 16px 8px}
+html.big .scanbar svg{width:96px;height:30px;fill:var(--card)}
+html.big .scanbar small{font:800 17px var(--fb);color:var(--card);letter-spacing:.04em}
+html.big .totop{font-size:18px;padding:12px 18px 12px 14px;bottom:120px}
+html.big .petal b{font-size:14px}
+html.big .petal svg{width:30px;height:30px}
+/* pop-up cards: scaled up whole (the barcode camera is left alone) */
+html.big .sheet{zoom:1.28;max-height:calc(92dvh / 1.28)}
+html.big .sheet.big{max-height:calc(94dvh / 1.28)}
+html.big .sheet:has(#reader){zoom:1;max-height:94dvh}
+@media (min-width:700px){ html.big .sheet,html.big .sheet.big{max-height:calc(86dvh / 1.28);width:min(600px,calc(92vw / 1.28))} }
+html.big .pp-card,html.big .toast{zoom:1.25}
+html.big .sheet .sub,html.big .note,html.big .field>span{color:var(--ink)}
+/* one thing per line inside the cards */
+html.big .twobtn{grid-template-columns:1fr}
+html.big .bigbtn{padding:16px 14px}
+html.big .cols{grid-template-columns:1fr;gap:0}
+html.big .lot{flex-wrap:wrap}
+html.big .lot .when{flex:1 1 100%}
+html.big .lot .step,html.big .lot .lotq{flex:1 1 100%}
+html.big .lot .lotq{flex-direction:row;justify-content:space-between;align-items:center}
+html.big .step{gap:0;justify-content:space-between;width:100%}
+html.big .step button{width:54px;height:46px;border-radius:14px;border:2px solid var(--accent);font-size:30px;display:grid;place-items:center}
+html.big .step button:last-child{background:var(--accent);color:var(--card)}
+html.big .step b{font-size:24px;flex:1}
+html.big .lotq .step{width:auto;flex:1;gap:10px;justify-content:flex-start}
+html.big .hero{flex-direction:column;align-items:stretch;text-align:left}
+html.big .hero .pic,html.big .hero .picwrap{width:100%;height:auto}
+html.big .hero .picwrap .picchg{width:100%}
+html.big .hero .picwrap .pic{width:100%;height:190px;object-fit:contain}
+html.big .hero .picwrap small{bottom:-22px}
+html.big .hero .picwrap{margin-bottom:10px}
+html.big .ptiles{grid-template-columns:repeat(2,1fr)}
+html.big .acts{gap:16px}
+html.big .link{font-size:17px}
+/* the big screen on iPad: one wide column instead of side-by-side cards */
+@media (min-width:700px){
+  html.big main{max-width:720px;display:block}
+  html.big #soon{position:static;max-height:none;background:none;box-shadow:none;padding:0;margin:14px 0 4px}
+  html.big .item{grid-template-columns:72px 1fr;gap:14px;padding:12px 14px}
+  html.big .thumb{width:72px;height:72px}
+  html.big section.cat h2{font-size:28px}
 }
 </style>
 <script src="config.js"></script>
