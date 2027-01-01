@@ -104,6 +104,18 @@ async function usageByItem() {
   return m;
 }
 
+/* Water, fuel, batteries, kits: when each is due to be refreshed (same rule as the app) */
+function rotDue(maxDays = 30) {
+  const t0 = new Date(); t0.setHours(0, 0, 0, 0);
+  return (meta.rotate || []).map(r => {
+    if (!r.last) return { r, days: -1, label: 'not set up yet' };
+    const [y, m, d] = r.last.split('-').map(Number), due = new Date(y, m - 1 + (+r.every || 12), d);
+    const days = Math.round((due - t0) / 864e5);
+    return { r, days, due, label: days < 0 ? `${-days} days late` : days === 0 ? 'due today' : `due in ${days} days` };
+  }).filter(x => x.days <= maxDays).sort((a, b) => a.days - b.days);
+}
+const rotRows = list => list.map(({ r, label }) => rowHTML('', r.name, `${esc(label)}${r.qty ? ' · ' + esc(r.qty + ' ' + r.unit) : ''}${r.loc ? ' · ' + esc(r.loc) : ''}`)).join('');
+
 /* ── Weekly shopping report ── */
 const due = FORCE || meta.reportRequested || (dow === +(meta.reportDay ?? 6) && hour >= +(meta.reportHour ?? 8) && meta.lastReport !== todayStr);
 if (due) {
@@ -131,6 +143,9 @@ if (due) {
   const soon = soonList();
   if (soon.length) inner += `<div style="font:italic 600 20px Georgia,serif;margin:22px 0 4px;color:#c9566f">Use soon</div><table width="100%" cellspacing="0">` +
     soon.map(({ i, l, n }) => rowHTML(showImg(i), i.name, `${n < 0 ? 'expired' : 'expires'} ${fmtExp(l.exp)} · ${esc(cnt(i, +l.qty))} there${i.loc ? ' · ' + esc(where(i.loc)) : ''}`)).join('') + '</table>';
+  const rot = rotDue(30);
+  if (rot.length) inner += `<div style="font:italic 600 20px Georgia,serif;margin:22px 0 4px;color:#5c8a5a">Time to rotate</div>
+    <div style="font-size:13px;color:#a08890;margin-bottom:4px">Water, fuel, batteries and kits due to be refreshed</div><table width="100%" cellspacing="0">` + rotRows(rot) + '</table>';
   await mail(`Shopping list · ${pri.length ? pri.length + ' top priority · ' : ''}${need.length} item${need.length === 1 ? '' : 's'}`, shell('Shopping list', inner));
   await push({ title: 'Shopping list is ready ✿', body: pri.length ? `${pri.length} top priority, ${need.length} in all` : `${need.length} thing${need.length === 1 ? '' : 's'} to pick up`, url: './?view=shop', tag: 'report' });
   await hRef.set({ reportRequested: false, ...(meta.reportRequested || FORCE ? {} : { lastReport: todayStr }) }, { merge: true });
@@ -152,7 +167,18 @@ if (meta.lastExpiryCheck !== todayStr && hour >= Math.min(+(meta.reportHour ?? 8
   // forget alerts for lots that are gone
   const live = new Set(items.flatMap(i => (i.lots || []).filter(l => l.qty > 0).map(l => `${i.id}|${l.exp}`)));
   for (const k of Object.keys(alerted)) if (!live.has(k)) delete alerted[k];
-  await hRef.update({ alerted, lastExpiryCheck: todayStr });
-  console.log('expiry check:', fresh.length, 'new');
+  // rotation: one heads-up when each thing comes due (and again if it's refreshed and comes due again)
+  const rAlerted = meta.rotAlerted || {};
+  const rFresh = rotDue(0).filter(({ r }) => rAlerted[r.id] !== (r.last || 'unset'));
+  if (rFresh.length) {
+    await mail(`Time to rotate: ${rFresh.slice(0, 3).map(x => x.r.name).join(', ')}${rFresh.length > 3 ? '…' : ''}`,
+      shell('Time to rotate', `<p>These are due to be refreshed. Mark them done in the app (menu → Rotate).</p><table width="100%" cellspacing="0">${rotRows(rFresh)}</table>`));
+    await push({ title: rFresh.length === 1 ? `Time to refresh ${rFresh[0].r.name}` : `${rFresh.length} things to rotate`,
+      body: rFresh.slice(0, 4).map(x => x.r.name).join(', '), url: './?do=rotate', tag: 'rotate' });
+    rFresh.forEach(({ r }) => rAlerted[r.id] = r.last || 'unset');
+  }
+  for (const k of Object.keys(rAlerted)) if (!(meta.rotate || []).some(r => r.id === k)) delete rAlerted[k];
+  await hRef.update({ alerted, rotAlerted: rAlerted, lastExpiryCheck: todayStr });
+  console.log('expiry check:', fresh.length, 'new;', rFresh.length, 'to rotate');
 }
 process.exit(0);

@@ -10,13 +10,18 @@ const ICON = {
   insights: '<svg viewBox="0 0 24 24"><path d="M4 20h16"/><rect x="5.5" y="11" width="3" height="7" rx="1"/><rect x="10.5" y="6" width="3" height="12" rx="1"/><rect x="15.5" y="9" width="3" height="9" rx="1"/></svg>',
   history: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>',
   shelves: '<svg viewBox="0 0 24 24"><path d="M5 4v16M19 4v16M5 9h14M5 14.5h14M5 20h14"/><rect x="7.5" y="5.5" width="3" height="3.5" rx=".6"/><rect x="12" y="11" width="4" height="3.5" rx=".6"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4.5V3h6v1.5M8.5 12.5l2.3 2.3 4.7-4.8"/></svg>',
+  rotate: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5M4 20v-4.5h4.5"/></svg>',
   settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.4"/><path d="M12 9.6c-1.5-2.3-1.5-4.9 0-6.2 1.5 1.3 1.5 3.9 0 6.2ZM12 14.4c1.5 2.3 1.5 4.9 0 6.2-1.5-1.3-1.5-3.9 0-6.2ZM9.6 12c-2.3 1.5-4.9 1.5-6.2 0 1.3-1.5 3.9-1.5 6.2 0ZM14.4 12c2.3-1.5 4.9-1.5 6.2 0-1.3 1.5-3.9 1.5-6.2 0Z"/></svg>'
 };
 const PETALS = [
   { id: 'insights', label: 'Insights', go: () => openInsights() },
   { id: 'history', label: 'History', go: () => openHistory() },
   { id: 'shelves', label: 'Shelves', go: () => openShelves() },
-  { id: 'settings', label: 'Settings', go: () => S.openSettings() }
+  { id: 'settings', label: 'Settings', go: () => S.openSettings() },
+  // the outer ring: sits between the ones above
+  { id: 'check', label: 'Check', go: () => S.openCheck(), outer: true },
+  { id: 'rotate', label: 'Rotate', go: () => S.openRotate(), outer: true }
 ];
 const bloom = document.createElement('div');
 bloom.className = 'bloom'; bloom.hidden = true;
@@ -32,9 +37,16 @@ function openBloom() {
   // fan from straight left (180°) to straight up (90°); if the button isn't at the right edge, fan wider
   const right = innerWidth - cx < 120;
   const from = right ? 180 : 165, to = right ? 90 : 15;
+  // inner ring: the main petals, evenly spread; outer ring: the extras, each in a gap between two inner ones
+  const inner = PETALS.filter(p => !p.outer).length, gap = (to - from) / (inner - 1);
+  const outerAt = [1.5, 2.5, 0.5];   // gaps nearest the thumb first
+  const petalH = $('.petal', bloom)?.offsetHeight || 92;
+  let oi = 0, ii = 0;
   $$('.petal', bloom).forEach((el, i) => {
-    const a = (from + (to - from) * i / (PETALS.length - 1)) * Math.PI / 180;
-    const x = cx + R * Math.cos(a), y = cy - R * Math.sin(a);
+    const out = PETALS[i].outer;
+    const a = (out ? from + gap * outerAt[oi++ % 3] : from + gap * ii++) * Math.PI / 180;
+    const Rr = out ? R + Math.max(108, petalH * .8) : R;
+    const x = cx + Rr * Math.cos(a), y = cy - Rr * Math.sin(a);
     const rot = 90 - a * 180 / Math.PI;
     el.style.setProperty('--x', `${x}px`); el.style.setProperty('--y', `${y}px`);
     el.style.setProperty('--cx', `${cx}px`); el.style.setProperty('--cy', `${cy}px`);
@@ -296,7 +308,7 @@ function drawInsights(body, E) {
 }
 
 /* ═════════════════ History ═════════════════ */
-const VERB = { in: 'put away', out: 'took out', toss: 'tossed', adjust: 'changed the count of' };
+const VERB = { in: 'put away', out: 'took out', toss: 'tossed', adjust: 'changed the count of', refresh: 'refreshed' };
 async function openHistory() {
   const body = S.openSheet(`<h2>History</h2><p class="sub">Loading…</p>`, null, 'big');
   await getLog(); drawHistory(body);

@@ -1,7 +1,7 @@
 // SF-FS · Spencer Family Food Storage
 const CFG = window.SFFS_CONFIG || {};
 const SEED = window.SFFS_SEED;
-const VERSION = '2.7.0';
+const VERSION = '2.8.0';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -338,12 +338,14 @@ const whoAmI = () => DB.user?.email || 'this device';
 function logEvent(e) {
   const ev = { t: Date.now(), who: whoAmI(), ...e };
   dispatchEvent(new Event('sffs:logged'));
+  // returns a function that takes this entry back out of the history (for Undo)
   if (DB.mode === 'cloud') {
-    const { collection, addDoc } = DB.fb;
-    addDoc(collection(DB.fb.db, DB.path('log')), ev).catch(err => console.warn('log', err));
-  } else {
-    try { const a = JSON.parse(localStorage.getItem('sffs-log') || '[]'); a.push(ev); localStorage.setItem('sffs-log', JSON.stringify(a.slice(-3000))); } catch {}
+    const { collection, addDoc, deleteDoc } = DB.fb;
+    const ref = addDoc(collection(DB.fb.db, DB.path('log')), ev).catch(err => { console.warn('log', err); return null; });
+    return async () => { const r = await ref; if (r) await deleteDoc(r).catch(() => {}); dispatchEvent(new Event('sffs:logged')); };
   }
+  try { const a = JSON.parse(localStorage.getItem('sffs-log') || '[]'); a.push(ev); localStorage.setItem('sffs-log', JSON.stringify(a.slice(-3000))); } catch {}
+  return async () => { try { const a = JSON.parse(localStorage.getItem('sffs-log') || '[]').filter(x => !(x.t === ev.t && x.id === ev.id && x.type === ev.type)); localStorage.setItem('sffs-log', JSON.stringify(a)); } catch {} dispatchEvent(new Event('sffs:logged')); };
 }
 async function readLog(days = 400) {
   const since = Date.now() - days * 864e5;
@@ -459,7 +461,7 @@ function render() {
   soon.sort((a, b) => a.n - b.n);
   const soonEl = $('#soon');
   soonEl.classList.toggle('hidden', !soon.length || !!q);
-  soonEl.innerHTML = `<h3>Use soon</h3><div class="row">${soon.map(({ it, l, n }) =>
+  soonEl.innerHTML = `<h3><button class="soonall" data-usesoon>Use soon <span>see all ›</span></button></h3><div class="row">${soon.map(({ it, l, n }) =>
     `<button class="chip" data-open="${it.id}">${pic(it, '')}<span><b>${esc(it.name)}</b><small>${n < 0 ? 'expired ' + fmtExp(l.exp) : fmtLeft(l.exp)}</small></span></button>`).join('')}</div>`;
   // nav
   $('#cats').innerHTML = catGroups().map(g => g.map(c => `<button data-cat="${c.id}" class="${c.id === activeCat ? 'on' : ''}">${esc(c.name)}</button>`).join('')).join('<span class="sep" aria-hidden="true">•</span>');
@@ -588,7 +590,16 @@ $('#veil').onclick = closeSheet;
   sh.addEventListener('touchstart', e => { y0 = (sh.scrollTop <= 0 || e.target.closest('.grabbar')) ? e.touches[0].clientY : null; }, { passive: true });
   sh.addEventListener('touchend', e => { if (y0 != null && e.changedTouches[0].clientY - y0 > 110) closeSheet(); y0 = null; }, { passive: true }); })();
 let toastT;
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
+function toast(msg) { const t = $('#toast'); t.classList.remove('undo'); t.onclick = null; t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
+// A message with an Undo button that stays up for 10 seconds (wrong item tapped? one tap puts it back)
+function toastUndo(msg, undo) {
+  const t = $('#toast'); t.classList.add('undo');
+  t.innerHTML = `<span>${esc(msg)}</span><button class="undob">Undo</button>`;
+  t.classList.add('show'); clearTimeout(toastT);
+  toastT = setTimeout(() => { t.classList.remove('show'); t.onclick = null; }, 10000);
+  t.onclick = async e => { if (!e.target.closest('.undob')) return; t.onclick = null;
+    try { await undo(); toast('Undone ✿'); } catch (err) { console.warn(err); toast("Couldn't undo that one"); } };
+}
 
 /* location picker: little bookcases, row 1 at the bottom */
 function shelvesHTML(sel) {
@@ -879,8 +890,17 @@ function openPutAway(id, qtyDefault = 1, code = '') {
       x.lots = mergeLots([...(x.lots || []), { exp, qty, store, ...(kc ? { code: kc } : {}) }]); if (loc) x.loc = loc;
       if (kc && x.kinds?.[kc]) { x.kinds = { ...x.kinds }; x.kinds[kc] = { ...x.kinds[kc], store }; }   // remember: this kind comes from here
     });
-    logEvent({ type: 'in', id, name: it.name, cat: it.cat, qty, exp: exp || '', code: kc || '', store });
-    closeSheet(); toast(`Tucked away ✿ ${loc ? 'on ' + loc : ''}`);
+    const unlog = logEvent({ type: 'in', id, name: it.name, cat: it.cat, qty, exp: exp || '', code: kc || '', store });
+    closeSheet();
+    const hadLoc = it.loc || '';
+    toastUndo(`Tucked away ✿ ${loc ? 'on ' + loc : ''}`, async () => {
+      await DB.mutate(id, x => {
+        const l = (x.lots || []).find(l => (l.exp || '') === (exp || '') && (l.code || '') === (kc || '') && (l.store || '') === (store || ''));
+        if (l) l.qty = Math.max(0, l.qty - qty);
+        x.lots = (x.lots || []).filter(l => l.qty > 0); if (loc && !hadLoc) x.loc = '';
+      });
+      await unlog();
+    });
   };
 }
 function openTakeOut(id, code = '') {
@@ -899,11 +919,15 @@ function openTakeOut(id, code = '') {
   const take = async (lotId, type = 'out') => {
     const lot = it.lots.find(l => l.id === lotId) || o;
     const out = await DB.mutate(id, x => { const l = x.lots.find(l => l.id === lotId) || sortLots(x.lots)[0]; if (l) l.qty--; x.lots = x.lots.filter(l => l.qty > 0); });
-    logEvent({ type, id, name: it.name, cat: it.cat, qty: 1, exp: lot.exp || '', code: effCode(it, lot), store: lot.store || '', oldest: lotId === o.id });
+    const unlog = logEvent({ type, id, name: it.name, cat: it.cat, qty: 1, exp: lot.exp || '', code: effCode(it, lot), store: lot.store || '', oldest: lotId === o.id });
     closeSheet();
     const left = qtyOf(out);
-    if (type === 'toss') return toast(`Tossed. ${left < (out.par ?? 1) ? out.name + ' is on the shopping list' : left + ' left'}`);
-    toast(left < (out.par ?? 1) ? `Enjoy! ${out.name} is on the shopping list` : `Enjoy! ${left} left`);
+    const back = async () => {   // Undo: the one that came off the shelf goes back, and the history forgets it
+      await DB.mutate(id, x => { x.lots = mergeLots([...(x.lots || []), { id: lot.id, exp: lot.exp || '', qty: 1, ...(lot.code ? { code: lot.code } : {}), ...(lot.store ? { store: lot.store } : {}) }]); });
+      await unlog();
+    };
+    if (type === 'toss') return toastUndo(`Tossed. ${left < (out.par ?? 1) ? out.name + ' is on the shopping list' : left + ' left'}`, back);
+    toastUndo(left < (out.par ?? 1) ? `Enjoy! ${out.name} is on the shopping list` : `Enjoy! ${left} left`, back);
   };
   $('#toToss', body).onclick = () => take(o.id, 'toss');
   $('#toYes', body).onclick = () => take(o.id);
@@ -1270,7 +1294,7 @@ function openPickOurs(code, p, preset) {
       <div class="ptiles">${guesses.map((g, n) => tileHTML(g.it, n === 0 && g.same ? 'best' : '')).join('')}</div></div>
     <div class="sec-title" style="color:var(--ink)">Everything in…</div>
     <div class="catpick" id="pkCats"></div><div class="ptiles" id="pkAll"></div>
-    <div class="acts" style="justify-content:center;margin-top:4px"><button class="link mute" id="pkNew">None of these? Add it as a new item</button></div>`, 'big');
+    <div class="acts" style="justify-content:center;margin-top:4px"><button class="link mute" id="pkNew">None of these? Add it as a new item</button></div>`, null, 'big');
   const drawCat = () => {
     $('#pkCats', body).innerHTML = orderedCats().map(c => `<button data-cat="${c.id}" class="${c.id === cat ? 'on' : ''}">${esc(c.name)}</button>`).join('');
     const list = [...DB.items.values()].filter(i => i.cat === cat).sort((a, b) => a.name.localeCompare(b.name));
@@ -1318,11 +1342,12 @@ function catchCopy(d) {
 function openTidy() {
   const pairs = findCopies();
   const body = openSheet(`<div class="sheetbar"><button class="link" id="tdBack">‹ settings</button><span></span></div>
-    <h2>Tidy up copies</h2><p class="sub">${pairs.length ? `These look like the same thing. Tap the one whose name should stay, then Combine. The barcodes, kinds, counts, expiration dates, shelf spot and history all move over.` : 'No copies found. Everything looks tidy ✿'}</p>
+    <h2>Tidy up copies</h2><p class="sub">${pairs.length ? `These look like the same thing. Tap the one to keep (it turns green), then choose:` : 'No copies found. Everything looks tidy ✿'}</p>
+    ${pairs.length ? `<p class="note"><b>Combine</b> moves everything from the other one into it: barcodes, kinds, counts, expiration dates, shelf spot and history.<br><b>Keep only this one</b> just removes the other one and leaves this one as it is.</p>` : ''}
     <div id="tdList">${pairs.map((q, n) => `<div class="dupcard" data-n="${n}">
       <div class="pair"><button class="ptile keep" data-keep="a">${pic(q.a)}<span>${esc(q.a.name)}</span><small>${qtyOf(q.a)} on hand · ${esc(catName(q.a.cat))}</small></button><span class="amp">+</span>
         <button class="ptile" data-keep="b">${pic(q.b)}<span>${esc(q.b.name)}</span><small>${qtyOf(q.b)} on hand · ${esc(catName(q.b.cat))}</small></button></div>
-      <div class="acts"><button class="link mute" data-not="${n}">not the same</button><button class="link big flourish" data-comb="${n}">Combine</button></div></div>`).join('')}</div>`, 'big');
+      <div class="acts"><button class="link mute" data-not="${n}">not the same</button><button class="link" data-only="${n}">keep only this one</button><button class="link big flourish" data-comb="${n}">Combine</button></div></div>`).join('')}</div>`, null, 'big');
   $('#tdBack', body).onclick = openSettings;
   body.addEventListener('click', async e => {
     const k = e.target.closest('[data-keep]');
@@ -1338,6 +1363,15 @@ function openTidy() {
       cb.disabled = true;
       const out = await mergeInto(keep.id, DB.items.get(drop.id), true);
       toast(`Combined into ${out.name} ✿`); openTidy(); }
+    const ob = e.target.closest('[data-only]');
+    if (ob) { const card = ob.closest('.dupcard'), q = pairs[ob.dataset.only];
+      const keepA = !!$('[data-keep="a"].keep', card), keep = keepA ? q.a : q.b, drop = keepA ? q.b : q.a;
+      const dropped = DB.items.get(drop.id); if (!dropped) { card.remove(); return; }
+      const n = qtyOf(dropped);
+      if (!confirm(`Keep ${keep.name} and remove ${dropped.name}${n ? ` (and its ${n} on hand)` : ''}?`)) return;
+      await DB.deleteItem(drop.id);
+      toastUndo(`Removed ${dropped.name}`, async () => { await DB.saveItem(dropped); openTidy(); });
+      card.remove(); }
   });
 }
 async function lookup(code) {
@@ -1505,6 +1539,10 @@ function openSettings() {
     <div id="stCats"></div>
     <div class="cols" style="align-items:end"><label class="field"><span>New category</span><input id="stCat"></label><button class="link" id="stCatGo" style="margin-bottom:18px">add</button></div>
 
+    <div class="setsec">Siri</div>
+    <p class="note">"Hey Siri, used food", "put food away", "do we have", "scan food" and "food shopping list".</p>
+    <button class="link flourish" id="stSiri">set up Siri Shortcuts</button>
+
     <div class="setsec">Tidy up copies</div>
     <p class="note" id="stDupNote">${(() => { const n = findCopies().length; return n ? `${n} pair${n === 1 ? '' : 's'} of items look like the same thing.` : 'No copies found right now.'; })()}</p>
     <button class="link flourish" id="stTidy">look for copies</button>
@@ -1586,6 +1624,7 @@ function openSettings() {
     drawCats(); toast(moving.length ? `${name} removed · items moved to ${DB.meta.cats.find(c => c.id === to)?.name}` : `${name} removed`);
   });
   $('#stTidy', body).onclick = openTidy;
+  $('#stSiri', body).onclick = () => window.SFFS.openSiri?.();
   $('#stExport', body).onclick = () => { const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify({ meta: DB.meta, items: [...DB.items.values()] }, null, 1)], { type: 'application/json' }));
     a.download = `food-storage-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
@@ -1678,7 +1717,8 @@ idb.get('snapshot').then(snap => {
   if (changed) render();
 }).catch(() => {});
 // shared with insights.js (menu, Insights, History)
-window.SFFS = { $, $$, esc, where, FREEZERS, openNew, openTidy, findCopies, guessItems, DB, DB, CFG, dev, openSheet, closeSheet, toast, qtyOf, sortLots, expDate, daysLeft, fmtExp, SOON,
+window.SFFS = { $, $$, esc, where, FREEZERS, openNew, openTidy, findCopies, guessItems, DB, CFG, logEvent, toastUndo, openTakeOut, openPutAway,
+  openUsePicker, openScanner, kindsOf, kindName, effCode, expLine, fmtLeft, mergeLots, matches, fold, uid, unitWord, UNITS, whoAmI, setQuery: q => { $('#q').value = q; query = q; render(); }, dev, openSheet, closeSheet, toast, qtyOf, sortLots, expDate, daysLeft, fmtExp, SOON,
   orderedCats, catGroups, pic, openItem, STORES, openSettings, openShop, readLog, wide, servingsGuess, render, flowerPH };
 if (!CFG.firebase) { switchToCostco(); sweepSoon(4000); }
 // deep links from notifications: ?view=shop

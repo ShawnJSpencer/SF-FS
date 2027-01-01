@@ -79,6 +79,8 @@ main{max-width:760px;margin:0 auto;padding:0 18px}
 /* ── Use-soon ribbon ── */
 .soon{margin:14px 0 4px}
 .soon h3,.sec-title{font:var(--fi) 600 15px var(--fd);margin:0 0 8px;color:var(--warn)}
+.soonall{font:inherit;color:inherit;padding:0}
+.soonall span{font:600 12.5px var(--fb);font-style:normal;color:var(--accent);margin-left:6px}
 .soon .row{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
 .soon .row::-webkit-scrollbar{display:none}
 .chip{flex:none;display:flex;align-items:center;gap:8px;padding:6px 12px 6px 6px;border-radius:999px;background:var(--card);
@@ -333,6 +335,41 @@ section.cat h2 small{font:600 12px var(--fb);color:var(--muted);letter-spacing:.
 .pair .amp{font:var(--fi) 600 22px var(--fd);color:var(--muted)}
 .dupcard{padding:12px 0 16px;border-bottom:1px dashed var(--soft)}
 .dupcard .acts{margin-top:8px}
+/* shelf check */
+.chkopt{display:block;width:100%;text-align:left;background:var(--card);border:2px solid var(--soft);border-radius:20px;padding:16px;margin:12px 0;color:var(--ink)}
+.chkopt>b{display:block;font:var(--fi) 600 21px var(--fd)}
+.chkopt>small{display:block;color:var(--muted);font-weight:600;font-size:13.5px;margin-top:4px;line-height:1.35}
+button.chkopt:active{border-color:var(--accent)}
+.chkfew{display:flex;align-items:center;gap:10px;margin-top:12px;font-weight:700}
+.ckprog{height:6px;border-radius:9px;background:var(--soft);overflow:hidden;margin:4px 0 14px}
+.ckprog i{display:block;height:100%;background:var(--accent);border-radius:9px;transition:width .3s}
+.ckwhere{display:inline-block;background:var(--accent);color:var(--card);font-weight:800;font-size:15px;padding:6px 14px;border-radius:999px;margin-bottom:10px}
+.ckfix{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px dashed var(--soft)}
+.ckfix span{font-weight:800}
+/* use soon + rotate lists */
+.usl{display:flex;flex-direction:column}
+.usrow,.rotmain{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px 0;border-bottom:1px dashed var(--soft);color:var(--ink)}
+.ust{flex:1;min-width:0}
+.ust b{display:block;font-weight:700;font-size:16px;overflow-wrap:anywhere}
+.ust small{display:block;color:var(--muted);font-weight:600;font-size:13px}
+.usw{flex:none;text-align:right;font-weight:800;font-size:14px;color:var(--ink);line-height:1.2}
+.usw.xlate{color:var(--warn)}.usw.xsoon{color:var(--accent)}
+.rot{display:flex;align-items:center;gap:10px;border-bottom:1px dashed var(--soft)}
+.rot .rotmain{border:0;flex:1;min-width:0}
+.rdue{display:block;font-style:normal;font-weight:800;font-size:14px;color:var(--ink)}
+.rdue.xlate{color:var(--warn)}.rdue.xsoon{color:var(--accent)}
+.rotdone{flex:none;padding:8px 12px;border-radius:999px;border:1.5px solid var(--accent);color:var(--accent);font-weight:800;font-size:13px}
+.rico{width:34px;height:34px;flex:none;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;background:var(--soft);border-radius:12px;padding:6px;box-sizing:border-box}
+.rgoal{display:flex;gap:12px;align-items:center;background:var(--card);border:2px solid var(--soft);border-radius:18px;padding:12px 14px;margin:10px 0}
+.rgoal b{display:block;font-size:17px}.rgoal small{display:block;color:var(--muted);font-weight:600;font-size:13px}
+.catpick button.on{background:var(--accent);border-color:var(--accent);color:var(--card)}
+/* siri */
+.siri{background:var(--card);border:1.5px solid var(--soft);border-radius:18px;padding:14px 16px;margin:12px 0}
+.siri-h b{display:block;font:var(--fi) 600 19px var(--fd)}
+.siri-h small{display:block;color:var(--muted);font-weight:600;font-size:13px;margin-top:2px}
+.siri ol{margin:10px 0 8px;padding-left:22px;font-size:14.5px;line-height:1.5}
+.siri-l{display:flex;align-items:center;gap:10px}
+.siri-l code{flex:1;min-width:0;font-size:12px;background:var(--soft);padding:6px 8px;border-radius:8px;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
 .lots{margin:6px 0}
 /* a batch row: kind big, expiry once, store; invisible pickers sit on top of each line */
 .lotline{position:relative;display:block;padding:1px 0}
@@ -435,6 +472,10 @@ section.cat h2 small{font:600 12px var(--fb);color:var(--muted);letter-spacing:.
 .toast{position:fixed;left:50%;bottom:calc(120px + env(safe-area-inset-bottom));transform:translate(-50%,20px);opacity:0;z-index:60;
   background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:999px;font-weight:600;font-size:14px;transition:.25s;pointer-events:none;white-space:nowrap}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.undo.show{pointer-events:auto}
+.toast.undo{display:flex;align-items:center;gap:14px;padding:6px 6px 6px 18px;max-width:calc(100vw - 24px)}
+.toast.undo span{overflow:hidden;text-overflow:ellipsis}
+.toast .undob{flex:none;background:var(--bg);color:var(--ink);border-radius:999px;padding:8px 16px;font-weight:800;font-size:14px}
 
 /* ── Splash ── */
 html.splashing,html.splashing body{background:var(--splash)}
@@ -609,5 +650,6 @@ html.splashing,html.splashing body{background:var(--splash)}
 <script src="reveals.js" defer></script>
 <script type="module" src="app.js"></script>
 <script type="module" src="insights.js"></script>
+<script type="module" src="more.js"></script>
 </body>
 </html>
