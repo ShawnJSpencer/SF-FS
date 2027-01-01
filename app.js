@@ -1,7 +1,7 @@
 // SF-FS · Spencer Family Food Storage
 const CFG = window.SFFS_CONFIG || {};
 const SEED = window.SFFS_SEED;
-const VERSION = '2.6.1';
+const VERSION = '2.7.0';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -142,6 +142,13 @@ function fmtLeft(e) {
   return '';
 }
 const SOON = 31;
+// The one line that says when a batch expires: "expires Jun 2027" (plus "· 12 days left" when it's close)
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function expLine(e) {
+  if (!e) return 'no date yet · tap to set';
+  const m = /^(\d{4})-(\d{2})$/.exec(e), left = fmtLeft(e);
+  return `expires ${m ? MON[+m[2] - 1] + ' ' + m[1] : e}${left ? ` · <b>${left}</b>` : ''}`;
+}
 
 /* ───────────── Item helpers ───────────── */
 const qtyOf = it => (it.lots || []).reduce((a, l) => a + (+l.qty || 0), 0);
@@ -604,7 +611,7 @@ function wireShelves(root, get, set) {
 }
 
 /* ───────────── Item sheet (view / edit / add by hand) ───────────── */
-function openItem(id, preset = {}) {
+function openItem(id, preset = {}, opts = {}) {
   const isNew = !id;
   const qtyBefore = isNew ? 0 : qtyOf(DB.items.get(id) || {});
   const d = isNew ? { id: uid(), name: '', cat: activeCat || DB.meta.cats[0].id, lots: [], par: 1, loc: '', img: '', codes: [], store: 'costco', notes: '', order: 999, ...preset }
@@ -615,7 +622,7 @@ function openItem(id, preset = {}) {
   const body = openSheet(`
     <div class="sheetbar"><button class="link mute" id="fCancel">cancel</button><button class="link big flourish" id="fSave">${isNew ? 'Add it' : 'Save'}</button></div>
     <div class="hero">
-      <button class="picwrap" id="pickPic"></button>
+      <div class="picwrap" id="pickPic"></div>
       <div style="flex:1;min-width:0">
         <label class="field" style="margin:0"><span>${isNew ? 'New item' : esc(DB.meta.cats.find(c => c.id === d.cat)?.name || '')}</span>
         <input id="fName" value="${esc(d.name)}" placeholder="What is it?" style="font:var(--fi) 600 24px var(--fd)"></label>
@@ -647,14 +654,20 @@ function openItem(id, preset = {}) {
     ${isNew ? '' : '<div class="acts"><button class="link warn" id="fDel">remove item</button></div>'}`);
   const drawLots = () => {
     const lots = d.lots;
-    $('#fLots', body).innerHTML = lots.length ? lots.map((l, i) => { const n = daysLeft(l.exp);
+    // Each batch reads top to bottom: which kind (brand / flavor) in the biggest letters, when it expires
+    // (said once), then where it came from. Each line is ordinary wrapping text with its real picker laid
+    // invisibly on top, so a long name never hides its ▾ and tapping anywhere on the line opens the picker.
+    const ks = kindsOf(d);
+    $('#fLots', body).innerHTML = lots.length ? lots.map((l, i) => { const n = daysLeft(l.exp), code = l.code || effCode(d, l), yr = /^\d{4}$/.test(l.exp);
+      const kj = ks.findIndex(k => k.code === code), kname = kj < 0 ? '' : (ks[kj].name || 'Kind ' + (kj + 1));
       return `<div class="lot"><span class="when ${n <= SOON ? 'soon' : ''}">
-        <input type="month" value="${/^\d{4}-\d{2}$/.test(l.exp) ? l.exp : ''}" data-exp="${i}" style="border:0;background:none;font-weight:600;font-size:16px;padding:0;max-width:170px" ${/^\d{4}$/.test(l.exp) ? 'class="hidden"' : ''}>
-        ${/^\d{4}$/.test(l.exp) ? `<b>${l.exp}</b> <button class="link mute" data-yr="${i}" style="font-size:12px">change</button>` : ''}
-        <small>${l.exp ? (fmtLeft(l.exp) || 'expires ' + fmtExp(l.exp)) : 'no date — tap to set'}</small>
-        ${kindsOf(d).length ? `<select data-lkind="${i}" style="border:0;background:none;color:var(--accent);font-size:13px;font-weight:700;padding:0;max-width:190px;-webkit-appearance:none;appearance:none">
-          <option value="">which kind? ▾</option>${kindsOf(d).map((k, j) => `<option value="${esc(k.code)}" ${k.code === l.code ? 'selected' : ''}>${esc(k.name || 'Kind ' + (j + 1))} ▾</option>`).join('')}</select>` : ''}
-        <select data-lstore="${i}" class="lotsel" style="color:${l.store ? 'var(--leaf)' : 'var(--muted)'}"><option value="">which store? ▾</option>${Object.entries(STORES).map(([k, st]) => `<option value="${k}" ${k === l.store ? 'selected' : ''}>from ${esc(st.name)} ▾</option>`).join('')}</select></span>
+        ${ks.length ? `<span class="lotline lkind ${kname ? '' : 'unset'}"><span>${esc(kname || 'Which kind is this?')}</span> <i>▾</i>
+          <select data-lkind="${i}" aria-label="Which kind"><option value="">Which kind is this?</option>${ks.map((k, j) => `<option value="${esc(k.code)}" ${k.code === code ? 'selected' : ''}>${esc(k.name || 'Kind ' + (j + 1))}</option>`).join('')}</select></span>` : ''}
+        <span class="lotline lexp ${ks.length ? '' : 'first'}"><span data-expt="${i}">${expLine(l.exp)}</span> <i>▾</i>
+          ${yr ? `<button class="cover" data-yr="${i}" aria-label="Change the date"></button>`
+               : `<input type="month" value="${/^\d{4}-\d{2}$/.test(l.exp) ? l.exp : ''}" data-exp="${i}" aria-label="Expiration month">`}</span>
+        <span class="lotline lstore ${l.store ? '' : 'unset'}"><span>${l.store ? 'from ' + esc(STORES[l.store]?.name || l.store) : 'which store?'}</span> <i>▾</i>
+          <select data-lstore="${i}" aria-label="Which store"><option value="">which store?</option>${Object.entries(STORES).map(([k, st]) => `<option value="${k}" ${k === l.store ? 'selected' : ''}>from ${esc(st.name)}</option>`).join('')}</select></span></span>
         <span class="lotq"><span class="step"><button data-m="${i}">−</button><b>${l.qty}</b><button data-p="${i}">+</button></span>
           <select class="unitsel ${d.unit ? 'set' : ''}" data-unit aria-label="Unit"><option value="">unit? ▾</option>${UNITS.map(([u]) => `<option value="${esc(u)}" ${u === d.unit ? 'selected' : ''}>${esc(unitWord(u, l.qty))} ▾</option>`).join('')}</select></span></div>`; }).join('')
       : `<p class="note">None on the shelf right now.</p>`;
@@ -676,7 +689,7 @@ function openItem(id, preset = {}) {
       const l = d.lots[i]; l.exp = e.target.value;
       const when = e.target.closest('.when'), n = daysLeft(l.exp);
       when.classList.toggle('soon', n <= SOON);
-      when.querySelector('small').textContent = l.exp ? (fmtLeft(l.exp) || 'expires ' + fmtExp(l.exp)) : 'no date — tap to set';
+      when.querySelector(`[data-expt="${i}"]`).innerHTML = expLine(l.exp);
     }
     const j = e.target.dataset.lkind; if (j != null) { if (e.target.value) d.lots[j].code = e.target.value; else delete d.lots[j].code; drawLots(); }
     if (e.target.hasAttribute('data-unit')) { if (e.target.value) d.unit = e.target.value; else delete d.unit; drawLots(); }
@@ -690,7 +703,11 @@ function openItem(id, preset = {}) {
   // (or the item's own photo when no kind applies).
   function drawHero() {
     const src = showImg(d);
-    $('#pickPic', body).innerHTML = (src ? `<img class="pic" src="${esc(src)}">` : `<div class="pic ph">${flowerPH}</div>`) + `<small>${src ? 'change' : 'add photo'}</small>`;
+    // tap the picture to change it; the little magnifying glass opens it big
+    $('#pickPic', body).innerHTML = src
+      ? `<button class="picchg" aria-label="Change the photo"><img class="pic" src="${esc(src)}" alt=""></button>
+         <button class="picmag" aria-label="See a bigger picture">${MAG_SVG}</button>`
+      : `<button class="picchg" aria-label="Add a photo"><div class="pic ph">${flowerPH}</div></button><small>add photo</small>`;
   }
   const setHero = url => {
     const c = showCode(d);
@@ -699,7 +716,10 @@ function openItem(id, preset = {}) {
     drawHero();
   };
   drawHero();
-  $('#pickPic', body).onclick = () => choosePhoto(d.name, setHero, null, showImg(d) ? () => setHero('') : null);
+  $('#pickPic', body).onclick = e => {
+    if (e.target.closest('.picmag')) return zoomPhoto(showImg(d), d.name + (kindName(d, showCode(d)) ? ' · ' + kindName(d, showCode(d)) : ''));
+    choosePhoto(d.name, setHero, null, showImg(d) ? () => setHero('') : null);
+  };
   $('#fCancel', body).onclick = closeSheet;
   if (!isNew) $('#fDel', body).onclick = async () => { if (confirm(`Remove ${d.name} from the app entirely?`)) { await DB.deleteItem(d.id); closeSheet(); toast('Removed'); } };
   const collect = () => {
@@ -738,6 +758,13 @@ function openItem(id, preset = {}) {
   $('#fTypedGo', body).onclick = () => { const v = $('#fTyped', body).value.replace(/\s/g, ''); if (v) attach(normCode(v)); };
   $('#fSave', body).onclick = async () => {
     if (!collect()) return;
+    // a brand-new item that looks like one we already have? ask before making a copy
+    if (isNew && !opts.sawList) {
+      const r = await catchCopy(d);
+      if (r === 'edit') return;
+      if (r?.merged) { const q = qtyOf(d); if (q) logEvent({ type: 'adjust', id: r.merged.id, name: r.merged.name, cat: r.merged.cat, qty: q });
+        closeSheet(); return toast(`Added to ${r.merged.name} ✿`); }
+    }
     await DB.saveItem(d);
     const delta = qtyOf(d) - qtyBefore;
     if (delta) logEvent({ type: 'adjust', id: d.id, name: d.name, cat: d.cat, qty: delta });
@@ -771,6 +798,16 @@ function shrink(file, max = 420) {
     img.src = URL.createObjectURL(file); });
 }
 // Photo options open in their own little window on top (with an ✕), so they can't be missed.
+const MAG_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>';
+// the picture, as big as the screen allows (pinch to zoom further); tap anywhere to close
+function zoomPhoto(src, caption) {
+  if (!src) return;
+  $('#zoomer')?.remove();
+  const z = document.createElement('div'); z.id = 'zoomer'; z.className = 'zoomer';
+  z.innerHTML = `<button class="zx" aria-label="Close">✕</button><img src="${esc(src)}" alt=""><p>${esc(caption || '')}</p>`;
+  document.body.append(z); requestAnimationFrame(() => z.classList.add('on'));
+  z.onclick = () => { z.classList.remove('on'); setTimeout(() => z.remove(), 200); };
+}
 function choosePhoto(name, cb, anchor, onRemove) {
   $('#photoPop')?.remove();
   const pp = document.createElement('div');
@@ -917,7 +954,18 @@ function openUsePicker() {
 
 /* ───────────── Scanner ───────────── */
 let scanner = null;
-async function closeScanner() { if (scanner) { const s = scanner; scanner = null; try { await s.stop(); s.clear(); } catch {} } }
+// Let go of the camera completely. While any app holds the camera, iPhone greys out its own flashlight,
+// so every track has to be stopped, even when the window is closed while the camera is still starting up.
+async function closeScanner() {
+  if (!scanner) return;
+  const s = scanner; scanner = null;
+  try { await s.stop(); } catch { try { await s.ready; await s.stop(); } catch {} }
+  try { s.clear(); } catch {}
+  $$('video').forEach(v => { try { v.srcObject?.getTracks?.().forEach(t => t.stop()); v.srcObject = null; } catch {} });
+}
+// leaving the app (home screen, app switcher, lock) hangs up the camera too
+document.addEventListener('visibilitychange', () => { if (document.hidden && scanner) { closeScanner(); if ($('#reader')) closeSheet(); } });
+window.addEventListener('pagehide', () => { closeScanner(); });
 let scanBusy = false;
 // iPhone Pro cameras: the normal 1× lens can't focus up close, so by default we open the
 // ultra-wide (the 0.5× / macro lens), which focuses a few cm away. Remembered per device.
@@ -994,8 +1042,10 @@ function startZX(el, cam, onText) {
     .then(() => tick());
   return {
     ready,
-    async stop() { stopped = true; clearTimeout(timer); stream?.getTracks().forEach(t => t.stop()); },
-    clear() { el.innerHTML = ''; }
+    async stop() { stopped = true; clearTimeout(timer); stream?.getTracks().forEach(t => t.stop()); try { video.pause(); video.srcObject = null; } catch {} },
+    clear() { el.innerHTML = ''; },
+    // the phone's own light, through the camera (the iPhone flashlight is off-limits while the camera runs)
+    async torch(on) { const t = stream?.getVideoTracks()[0]; if (!t) throw new Error('no camera'); await t.applyConstraints({ advanced: [{ torch: on }] }); }
   };
 }
 
@@ -1007,6 +1057,7 @@ function startHtml5(cam, onText) {   // the old reader, kept as a backup
     { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * .86), height: Math.floor(Math.min(h, w) * .45) }), aspectRatio: 1.333,
       videoConstraints: { ...(cam ? { deviceId: { exact: cam.id } } : { facingMode: 'environment' }), width: { ideal: 1920 }, height: { ideal: 1080 } } },
     onText, () => {});
+  s.torch = on => s.applyVideoConstraints({ advanced: [{ torch: on }] });
   return s;
 }
 
@@ -1017,6 +1068,7 @@ function openScanner(opts = {}) {
     <h2>${target ? 'Scan the other kind' : 'Scan a barcode'}</h2><p class="sub">${target ? `It'll count as <b>${esc(target.name)}</b>.` : 'Line the barcode up across the middle.'}</p>
     <div id="reader"></div>
     <div class="lens hidden" id="lens"><button data-lens="close">Close-up <small>0.5×</small></button><span>·</span><button data-lens="normal">Normal <small>1×</small></button></div>
+    <div class="acts" style="justify-content:center;margin-top:6px"><button class="link" id="scLight" aria-pressed="false">turn on the light</button></div>
     <div class="cols" style="align-items:end"><label class="field"><span>Or type the number</span><input id="typed" inputmode="numeric" placeholder="0 12345 67890 5"></label>
     <button class="link" id="typedGo" style="margin-bottom:18px">look it up</button></div>`,
     // closing the scanner that was opened from an item card goes back to that card
@@ -1055,7 +1107,14 @@ function openScanner(opts = {}) {
   $('#lens', body).onclick = async e => {
     const b = e.target.closest('[data-lens]'); if (!b || b.classList.contains('on')) return;
     dev.set('lens', b.dataset.lens); showLens(b.dataset.lens);
-    await closeScanner(); $('#reader', body).innerHTML = ''; start();
+    await closeScanner(); $('#reader', body).innerHTML = ''; setLight(false); start();
+  };
+  // a dim basement: the camera's own light (iPhone won't let the regular flashlight on while the camera is in use)
+  let lightOn = false;
+  const setLight = on => { lightOn = on; const b = $('#scLight', body); if (b) { b.textContent = on ? 'turn off the light' : 'turn on the light'; b.setAttribute('aria-pressed', on); } };
+  $('#scLight', body).onclick = async () => {
+    try { await scanner?.torch?.(!lightOn); if (!scanner?.torch) throw 0; setLight(!lightOn); }
+    catch { toast(dev.get('lens', '') === 'close' ? 'The close-up lens has no light. Try Normal 1×' : "This camera can't turn its light on"); }
   };
   start();
 }
@@ -1094,26 +1153,192 @@ function openFound(id, code) {
   $('#fdOut', body).onclick = () => openTakeOut(id, code || '');
   $('#fdView', body).onclick = () => openItem(id);
 }
+/* ───────────── Keeping copies out ─────────────
+   How alike two things are, by their words: the name, the brand and every kind's name. Plurals, sizes
+   and filler words ("the", "oz", "original") don't count. */
+const STOPW = new Set(('the and with for from of in a an oz fl lb lbs ct count pack pk size original classic flavor flavored style ' +
+  'brand family value great natural organic new each box bag can jar bottle made real premium select').split(' '));
+const stemW = w => w.length > 4 ? w.replace(/ies$|ie$/, 'y').replace(/(?<=[^s])e?s$/, '') : w;
+const wordsOf = t => [...new Set(fold(t).split(' ').filter(w => w.length > 1 && !STOPW.has(w) && !/^\d/.test(w)).map(stemW))];
+const itemWords = it => wordsOf([it.name, it.brand, ...kindsOf(it).map(k => k.name)].filter(Boolean).join(' '));
+const coreWords = it => wordsOf([it.name, it.brand].filter(Boolean).join(' '));       // name + brand only
+// how many items use each word: "belvita" (one item) says a lot, "crackers" (five items) says little
+function wordCounts() { const m = new Map(); for (const i of DB.items.values()) for (const w of coreWords(i)) m.set(w, (m.get(w) || 0) + 1); return m; }
+function likeness(a, b, df = wordCounts()) {
+  const aw = a.words || itemWords(a), bw = b.words || itemWords(b);
+  if (!aw.length || !bw.length) return { score: 0, same: false };
+  const wt = w => 1 / Math.max(1, df.get(w) || 1);
+  const shared = aw.filter(w => bw.includes(w));
+  const brandW = t => wordsOf(t || '')[0];
+  const ab = brandW(a.brand), bb = brandW(b.brand);
+  const brand = !!(ab && (ab === bb || bw.includes(ab))) || !!(bb && aw.includes(bb));
+  const cat = a.cat && a.cat === b.cat;
+  const codes = (a.codes || []).some(c => (b.codes || []).includes(c));
+  const score = shared.reduce((s, w) => s + 1 + 3 * wt(w), 0) + (brand ? 3 : 0) + (cat && shared.length ? 1 : 0) + (codes ? 50 : 0);
+  // "probably the same thing" (strict, so Yellow and Chocolate Cake Mix stay apart):
+  // a shared barcode; the same name; or the same category and either nearly all the (weighted) words
+  // match, or both share an uncommon brand-like word such as "belvita"
+  const ac = a.core || coreWords(a), bc = b.core || coreWords(b);
+  const sc = ac.filter(w => bc.includes(w)), uni = [...new Set([...ac, ...bc])];
+  const jac = uni.length ? sc.reduce((s, w) => s + wt(w), 0) / uni.reduce((s, w) => s + wt(w), 0) : 0;
+  const sameName = ac.length && ac.length === bc.length && sc.length === ac.length;
+  const rare = sc.some(w => w.length >= 4 && (w === ab || w === bb) && (df.get(w) || 1) <= 4);
+  // (something brand new may not have its category picked yet, so for it the category doesn't have to match)
+  // (Peaches in the freezer and Peaches in long-term storage are different things: same name, other category)
+  const same = codes || ((cat || a.fresh) && (sameName || jac >= .75 || rare));
+  return { score, same };
+}
+// best guesses for something new, most alike first
+function guessItems(probe, n = 6, skipId) {
+  const pw = { ...probe, fresh: true, words: itemWords(probe) }, df = wordCounts();
+  return [...DB.items.values()].filter(i => i.id !== skipId).map(i => [likeness(pw, i, df), i])
+    .filter(x => x[0].score > 0).sort((a, b) => b[0].score - a[0].score).slice(0, n).map(x => ({ it: x[1], same: x[0].same }));
+}
+const catName = id => DB.meta.cats.find(c => c.id === id)?.name || '';
+const tileHTML = (i, cls = '') => `<button class="ptile ${cls}" data-pick="${esc(i.id)}">${pic(i)}<span>${esc(i.name)}</span><small>${qtyOf(i)} on hand</small></button>`;
+
+// Fold one item (or an unsaved new one) into another: every barcode and kind, the batches with their
+// dates and stores, the shelf spot and photo when the kept one has none, and (optionally) the history.
+async function mergeInto(keepId, src, moveHistory) {
+  const tagged = (it) => (it.lots || []).map(l => { const c = l.code || effCode(it, l); return c ? { ...l, code: c } : { ...l }; });
+  const srcLots = tagged(src);
+  const out = await DB.mutate(keepId, x => {
+    x.lots = tagged(x);                           // say which kind each batch is, before the kinds multiply
+    for (const c of src.codes || []) addKind(x, c, (src.kinds || {})[c] || { name: src.name, img: src.img || '' });
+    x.lots = mergeLots([...x.lots, ...srcLots]);
+    if (!x.img && src.img) x.img = src.img;
+    if (!x.brand && src.brand) x.brand = src.brand;
+    if (!x.loc && src.loc) x.loc = src.loc;
+    if (!x.unit && src.unit) x.unit = src.unit;
+    if (!x.servings && src.servings) x.servings = src.servings;
+    x.par = Math.max(+x.par || 0, +src.par || 0);
+    if (src.notes && !(x.notes || '').includes(src.notes)) x.notes = [x.notes, src.notes].filter(Boolean).join(' · ');
+  });
+  if (DB.items.has(src.id) && src.id !== keepId) await DB.deleteItem(src.id);
+  if (moveHistory) await moveHistoryTo(src.id, keepId, out.name);
+  return out;
+}
+async function moveHistoryTo(from, to, name) {
+  try {
+    if (DB.mode === 'cloud') {
+      const { collection, query, where, getDocs, updateDoc } = DB.fb;
+      const snap = await getDocs(query(collection(DB.fb.db, DB.path('log')), where('id', '==', from)));
+      await Promise.all(snap.docs.map(d => updateDoc(d.ref, { id: to, name })));
+    } else {
+      const a = JSON.parse(localStorage.getItem('sffs-log') || '[]');
+      a.forEach(e => { if (e.id === from) { e.id = to; e.name = name; } });
+      localStorage.setItem('sffs-log', JSON.stringify(a));
+    }
+  } catch (e) { console.warn('history move', e); }
+}
+const pairKey = (a, b) => [a, b].sort().join('|');
+// every pair of items that looks like the same thing, minus the ones we were told are different
+function findCopies() {
+  const not = new Set(DB.meta.notDupes || []);
+  const all = [...DB.items.values()].map(i => ({ ...i, words: itemWords(i), core: coreWords(i) })), df = wordCounts();
+  const out = [];
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+    const a = all[i], b = all[j]; if (not.has(pairKey(a.id, b.id))) continue;
+    const l = likeness(a, b, df); if (l.same) out.push({ a: DB.items.get(a.id), b: DB.items.get(b.id), score: l.score });
+  }
+  return out.sort((x, y) => y.score - x.score);
+}
+
+// Step 1 of something new: ask before anything else. Two equal answers, no guessing which is "right".
 function openNew(code, p) {
-  const words = (p?.name || '').toLowerCase().split(/[^a-z0-9']+/).filter(w => w.length > 2);
-  const all = [...DB.items.values()];
-  const score = i => words.reduce((a, w) => a + (i.name.toLowerCase().includes(w) ? 1 : 0), 0);
-  const guesses = words.length ? all.map(i => [score(i), i]).filter(x => x[0]).sort((a, b) => b[0] - a[0]).slice(0, 5).map(x => x[1]) : [];
-  const body = openSheet(`<h2>${p ? 'New to us!' : "Hmm, we don't know this one"}</h2>
+  const preset = { name: p?.name || '', img: p?.img || '', brand: [p?.brand, p?.size].filter(Boolean).join(' · '), codes: [code], kinds: { [code]: { name: p?.name || '', img: p?.img || '' } } };
+  const body = openSheet(`<h2>${p ? 'Found it online' : "Hmm, we don't know this barcode"}</h2>
     ${p ? `<div class="result">${p.img ? `<img src="${esc(p.img)}">` : ''}<div><b>${esc(p.name)}</b><div class="note">${esc([p.brand, p.size].filter(Boolean).join(' · '))}</div></div></div>`
-        : `<p class="sub">No picture or name found for ${esc(code)} — you can fill it in.</p>`}
-    <div class="sec-title" style="color:var(--ink)">Is it one of ours?</div>
-    <p class="note">Pick the item it belongs to and it'll be remembered. One item can have several kinds, so blueberry and regular Belvita can both count as Belvita.</p>
-    <div class="sugg" id="nwGuess">${guesses.map(i => `<button data-link="${i.id}">${esc(i.name)} <small>· ${esc(DB.meta.cats.find(c => c.id === i.cat)?.name || '')}</small></button>`).join('')}</div>
-    <label class="field"><span>Search our items</span><input id="nwQ" type="search" autocomplete="off"></label><div class="sugg" id="nwList"></div>
-    <div class="acts"><button class="link mute" id="nwCancel">cancel</button><button class="link big flourish" id="nwNew">Add as a new item</button></div>`);
-  $('#nwQ', body).oninput = e => { const q = e.target.value.toLowerCase();
-    $('#nwList', body).innerHTML = q ? all.filter(i => matches(i, q)).slice(0, 12).map(i => `<button data-link="${i.id}">${esc(i.name)} <small>· ${esc(DB.meta.cats.find(c => c.id === i.cat)?.name || '')}</small></button>`).join('') : ''; };
-  body.addEventListener('click', async e => { const b = e.target.closest('[data-link]'); if (!b) return;
-    const out = await DB.mutate(b.dataset.link, x => { addKind(x, code, p || { name: '' }); if (!x.img && p?.img) x.img = p.img; if (!x.brand && p?.brand) x.brand = p.brand; });
-    toast(`Now counts as ${out.name} ✿`); openFound(out.id, code); });
+        : `<p class="sub">No picture or name came up for ${esc(code)}.</p>`}
+    <p class="askq">Is this something we already keep?</p>
+    <div class="twobtn"><button class="bigbtn" id="nwYes">Yes<small>we have this or another flavor of it</small></button>
+      <button class="bigbtn" id="nwNo">No<small>it's brand new to our storage</small></button></div>
+    <div class="acts" style="justify-content:center"><button class="link mute" id="nwCancel">cancel</button></div>`);
+  $('#nwYes', body).onclick = () => openPickOurs(code, p, preset);
+  $('#nwNo', body).onclick = () => openItem(null, preset);
   $('#nwCancel', body).onclick = closeSheet;
-  $('#nwNew', body).onclick = () => openItem(null, { name: p?.name || '', img: p?.img || '', brand: [p?.brand, p?.size].filter(Boolean).join(' · '), codes: [code], kinds: { [code]: { name: p?.name || '', img: p?.img || '' } } });
+}
+// Step 2 (yes): pictures to pick from. Best guesses first, then everything in a category, or search.
+function openPickOurs(code, p, preset) {
+  const guesses = p ? guessItems({ name: p.name, brand: p.brand }, 6) : [];
+  let cat = guesses[0]?.it.cat || activeCat || orderedCats()[0]?.id;
+  const body = openSheet(`<div class="sheetbar"><button class="link" id="pkBack">‹ back</button><span></span></div>
+    <h2>Which one is it?</h2><p class="sub">Tap the picture. This barcode will count as that item from now on.</p>
+    <label class="field"><span>Search our items</span><input id="pkQ" type="search" autocomplete="off" placeholder="name, brand or flavor"></label>
+    <div id="pkFound"></div>
+    <div id="pkGuessWrap" class="${guesses.length ? '' : 'hidden'}"><div class="sec-title" style="color:var(--ink)">Best guesses</div>
+      <div class="ptiles">${guesses.map((g, n) => tileHTML(g.it, n === 0 && g.same ? 'best' : '')).join('')}</div></div>
+    <div class="sec-title" style="color:var(--ink)">Everything in…</div>
+    <div class="catpick" id="pkCats"></div><div class="ptiles" id="pkAll"></div>
+    <div class="acts" style="justify-content:center;margin-top:4px"><button class="link mute" id="pkNew">None of these? Add it as a new item</button></div>`, 'big');
+  const drawCat = () => {
+    $('#pkCats', body).innerHTML = orderedCats().map(c => `<button data-cat="${c.id}" class="${c.id === cat ? 'on' : ''}">${esc(c.name)}</button>`).join('');
+    const list = [...DB.items.values()].filter(i => i.cat === cat).sort((a, b) => a.name.localeCompare(b.name));
+    $('#pkAll', body).innerHTML = list.length ? list.map(i => tileHTML(i)).join('') : '<p class="note">Nothing here yet.</p>';
+  };
+  drawCat();
+  $('#pkQ', body).oninput = e => { const q = e.target.value.trim();
+    const hits = q ? [...DB.items.values()].filter(i => matches(i, q)).slice(0, 18) : [];
+    $('#pkFound', body).innerHTML = q ? (hits.length ? `<div class="ptiles">${hits.map(i => tileHTML(i)).join('')}</div>` : '<p class="note">Nothing by that name.</p>') : ''; };
+  body.addEventListener('click', async e => {
+    const c = e.target.closest('[data-cat]'); if (c) { cat = c.dataset.cat; return drawCat(); }
+    const b = e.target.closest('[data-pick]'); if (!b) return;
+    const out = await DB.mutate(b.dataset.pick, x => { addKind(x, code, p || { name: '' }); if (!x.img && p?.img) x.img = p.img; if (!x.brand && p?.brand) x.brand = p.brand; });
+    toast(`Now counts as ${out.name} ✿`); openFound(out.id, code);
+  });
+  $('#pkBack', body).onclick = () => openNew(code, p);
+  $('#pkNew', body).onclick = () => openItem(null, preset, { sawList: true });
+}
+// The copy catcher: before a brand-new item is saved (whichever way it was added), look for one we
+// already have. Resolves 'merge' (folded in), 'keep' (save it as its own), or 'edit' (go back).
+function catchCopy(d) {
+  const best = guessItems(d, 1, d.id)[0];
+  if (!best?.same) return Promise.resolve('keep');
+  const it = best.it;
+  return new Promise(res => {
+    $('#photoPop')?.remove();
+    const pp = document.createElement('div'); pp.id = 'photoPop'; pp.className = 'pp';
+    pp.innerHTML = `<div class="pp-veil"></div><div class="pp-card" role="dialog" aria-modal="true" aria-label="Already have it?">
+      <div class="pp-head"><h3>Wait, is this one we already have?</h3></div>
+      <div class="pair"><div class="ptile">${pic(d)}<span>${esc(d.name)}</span><small>new</small></div><span class="amp">=?</span>
+        <div class="ptile">${pic(it)}<span>${esc(it.name)}</span><small>${qtyOf(it)} on hand · ${esc(catName(it.cat))}</small></div></div>
+      <div class="choice" style="gap:10px">
+        <button class="bigbtn solid" data-a="merge">Add it to ${esc(it.name)}<small>it becomes another kind of it</small></button>
+        <button class="bigbtn" data-a="keep">No, keep it as its own item</button>
+        <button class="link mute" data-a="edit" style="text-align:center">go back and edit</button></div></div>`;
+    document.body.append(pp); requestAnimationFrame(() => pp.classList.add('on'));
+    pp.onclick = async e => {
+      const a = e.target.classList.contains('pp-veil') ? 'edit' : e.target.closest('[data-a]')?.dataset.a; if (!a) return;
+      pp.classList.remove('on'); setTimeout(() => pp.remove(), 200);
+      if (a === 'merge') { const out = await mergeInto(it.id, d, false); res({ merged: out }); } else res(a);
+    };
+  });
+}
+// Settings → Tidy up copies
+function openTidy() {
+  const pairs = findCopies();
+  const body = openSheet(`<div class="sheetbar"><button class="link" id="tdBack">‹ settings</button><span></span></div>
+    <h2>Tidy up copies</h2><p class="sub">${pairs.length ? `These look like the same thing. Tap the one whose name should stay, then Combine. The barcodes, kinds, counts, expiration dates, shelf spot and history all move over.` : 'No copies found. Everything looks tidy ✿'}</p>
+    <div id="tdList">${pairs.map((q, n) => `<div class="dupcard" data-n="${n}">
+      <div class="pair"><button class="ptile keep" data-keep="a">${pic(q.a)}<span>${esc(q.a.name)}</span><small>${qtyOf(q.a)} on hand · ${esc(catName(q.a.cat))}</small></button><span class="amp">+</span>
+        <button class="ptile" data-keep="b">${pic(q.b)}<span>${esc(q.b.name)}</span><small>${qtyOf(q.b)} on hand · ${esc(catName(q.b.cat))}</small></button></div>
+      <div class="acts"><button class="link mute" data-not="${n}">not the same</button><button class="link big flourish" data-comb="${n}">Combine</button></div></div>`).join('')}</div>`, 'big');
+  $('#tdBack', body).onclick = openSettings;
+  body.addEventListener('click', async e => {
+    const k = e.target.closest('[data-keep]');
+    if (k) { $$('[data-keep]', k.closest('.dupcard')).forEach(x => x.classList.toggle('keep', x === k)); return; }
+    const nb = e.target.closest('[data-not]');
+    if (nb) { const q = pairs[nb.dataset.not];
+      await DB.saveMeta({ notDupes: [...new Set([...(DB.meta.notDupes || []), pairKey(q.a.id, q.b.id)])] });
+      nb.closest('.dupcard').remove(); toast("Got it, we won't ask about those again"); return; }
+    const cb = e.target.closest('[data-comb]');
+    if (cb) { const card = cb.closest('.dupcard'), q = pairs[cb.dataset.comb];
+      const keepA = !!$('[data-keep="a"].keep', card), keep = keepA ? q.a : q.b, drop = keepA ? q.b : q.a;
+      if (!DB.items.has(keep.id) || !DB.items.has(drop.id)) { card.remove(); return; }
+      cb.disabled = true;
+      const out = await mergeInto(keep.id, DB.items.get(drop.id), true);
+      toast(`Combined into ${out.name} ✿`); openTidy(); }
+  });
 }
 async function lookup(code) {
   const tryJSON = async (url, t = 6000) => { const c = new AbortController(); const tm = setTimeout(() => c.abort(), t);
@@ -1280,6 +1505,10 @@ function openSettings() {
     <div id="stCats"></div>
     <div class="cols" style="align-items:end"><label class="field"><span>New category</span><input id="stCat"></label><button class="link" id="stCatGo" style="margin-bottom:18px">add</button></div>
 
+    <div class="setsec">Tidy up copies</div>
+    <p class="note" id="stDupNote">${(() => { const n = findCopies().length; return n ? `${n} pair${n === 1 ? '' : 's'} of items look like the same thing.` : 'No copies found right now.'; })()}</p>
+    <button class="link flourish" id="stTidy">look for copies</button>
+
     <div class="setsec">Backup</div>
     <div class="acts" style="justify-content:flex-start;gap:24px;margin-top:4px"><button class="link" id="stExport">download a backup</button><button class="link" id="stImport">restore a backup</button></div>
 
@@ -1356,6 +1585,7 @@ function openSettings() {
     if (activeCat === id) activeCat = null;
     drawCats(); toast(moving.length ? `${name} removed · items moved to ${DB.meta.cats.find(c => c.id === to)?.name}` : `${name} removed`);
   });
+  $('#stTidy', body).onclick = openTidy;
   $('#stExport', body).onclick = () => { const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify({ meta: DB.meta, items: [...DB.items.values()] }, null, 1)], { type: 'application/json' }));
     a.download = `food-storage-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
@@ -1448,7 +1678,7 @@ idb.get('snapshot').then(snap => {
   if (changed) render();
 }).catch(() => {});
 // shared with insights.js (menu, Insights, History)
-window.SFFS = { $, $$, esc, where, FREEZERS, DB, CFG, dev, openSheet, closeSheet, toast, qtyOf, sortLots, expDate, daysLeft, fmtExp, SOON,
+window.SFFS = { $, $$, esc, where, FREEZERS, openNew, openTidy, findCopies, guessItems, DB, DB, CFG, dev, openSheet, closeSheet, toast, qtyOf, sortLots, expDate, daysLeft, fmtExp, SOON,
   orderedCats, catGroups, pic, openItem, STORES, openSettings, openShop, readLog, wide, servingsGuess, render, flowerPH };
 if (!CFG.firebase) { switchToCostco(); sweepSoon(4000); }
 // deep links from notifications: ?view=shop
