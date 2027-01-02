@@ -1,7 +1,7 @@
 // SF-FS · Spencer Family Food Storage
 const CFG = window.SFFS_CONFIG || {};
 const SEED = window.SFFS_SEED;
-const VERSION = '2.9.0';
+const VERSION = '2.9.1';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -571,9 +571,10 @@ addEventListener('resize', () => { if (Math.abs(innerWidth - lastW) > 40) { last
 
 /* ───────────── Sheets ───────────── */
 let onSheetClose = null;
+let sheetGuard = null;   // a window with unsaved changes says so here, so a stray swipe or tap outside can't lose them
 let homeScroll = null;   // where the home list was when the first window opened
 function openSheet(html, onClose, size) {
-  closeScanner();
+  closeScanner(); sheetGuard = null;
   if (!$('#sheet').classList.contains('show') && homeScroll == null) homeScroll = $('#scroller').scrollTop;
   $('#sheet').classList.toggle('big', size === 'big');
   // a brand-new container each time, so tap handlers from the last window can't linger
@@ -593,11 +594,28 @@ function closeSheet() {
     if (!$('#sheet').classList.contains('show')) { $('#veil').classList.add('hidden'); back(); homeScroll = null; }
   }, 340);
 }
-$('#veil').onclick = closeSheet;
-// swipe down to close
-(() => { let y0 = null; const sh = $('#sheet');
-  sh.addEventListener('touchstart', e => { y0 = (sh.scrollTop <= 0 || e.target.closest('.grabbar')) ? e.touches[0].clientY : null; }, { passive: true });
-  sh.addEventListener('touchend', e => { if (y0 != null && e.changedTouches[0].clientY - y0 > 110) closeSheet(); y0 = null; }, { passive: true }); })();
+// closing by swipe or by tapping outside: if the window has unsaved changes, ask first
+function dismissSheet() {
+  if (sheetGuard?.() && !confirm("Close without saving?\n\nYour changes to this item will be lost. Tap Cancel to keep editing.")) return;
+  closeSheet();
+}
+$('#veil').onclick = dismissSheet;
+// swipe down to close. Only when the window was already sitting at the top before the finger went down
+// (not when a fast scroll upward happens to reach the top), and never while typing: then it just
+// puts the keyboard away.
+(() => { let y0 = null, atTopSince = 0; const sh = $('#sheet');
+  sh.addEventListener('scroll', () => { if (sh.scrollTop > 0) atTopSince = 0; else if (!atTopSince) atTopSince = Date.now(); }, { passive: true });
+  sh.addEventListener('touchstart', e => {
+    const settled = sh.scrollTop <= 0 && (!atTopSince || Date.now() - atTopSince > 400);
+    y0 = (e.target.closest('.grabbar') || settled) ? e.touches[0].clientY : null;
+  }, { passive: true });
+  sh.addEventListener('touchend', e => {
+    if (y0 != null && e.changedTouches[0].clientY - y0 > 110 && sh.scrollTop <= 0) {
+      const typing = document.activeElement?.matches?.('input, textarea, select');
+      if (typing) document.activeElement.blur(); else dismissSheet();
+    }
+    y0 = null;
+  }, { passive: true }); })();
 let toastT;
 function toast(msg) { const t = $('#toast'); t.classList.remove('undo'); t.onclick = null; t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
 // A message with an Undo button that stays up for 10 seconds (wrong item tapped? one tap puts it back)
@@ -763,6 +781,22 @@ function openItem(id, preset = {}, opts = {}) {
     drawHero();
   };
   drawKinds();
+  // A new item (everything from the scan would be lost) or any edit counts as unsaved until Save.
+  let dirty = false;
+  body.addEventListener('input', () => { dirty = true; });
+  body.addEventListener('change', () => { dirty = true; });
+  body.addEventListener('click', e => { if (e.target.closest('[data-m],[data-p],[data-rmkind],[data-kpic],#pickPic,#fAddLot')) dirty = true; });
+  sheetGuard = () => isNew || dirty;
+  // Naming a kind down here renames it in the "which kind" pickers on the batches up top, as you type
+  body.addEventListener('input', e => {
+    const c = e.target.dataset?.kname; if (c == null) return;
+    d.kinds = { ...(d.kinds || {}) }; d.kinds[c] = { ...(d.kinds[c] || {}), name: e.target.value.trim() };
+    const ks = kindsOf(d), j = ks.findIndex(k => k.code === c), label = e.target.value.trim() || 'Kind ' + (j + 1);
+    $$('select[data-lkind]', body).forEach(sel => {
+      const o = [...sel.options].find(o => o.value === c); if (o) o.textContent = label;
+      if (sel.value === c) { const t = sel.closest('.lotline')?.querySelector(':scope > span'); if (t) t.textContent = label; }
+    });
+  });
   body.addEventListener('click', e => { const c = e.target.dataset?.kpic; if (c == null) return;
     const k = (d.kinds || {})[c] || {};
     choosePhoto(`${d.name} ${k.name || ''}`.trim(), url => { collect(); d.kinds = { ...(d.kinds || {}) }; d.kinds[c] = { ...(d.kinds[c] || {}), img: url }; drawKinds(); drawLots(); }, e.target.closest('.lot'));
