@@ -1,7 +1,7 @@
 // SF-FS · Spencer Family Food Storage
 const CFG = window.SFFS_CONFIG || {};
 const SEED = window.SFFS_SEED;
-const VERSION = '2.9.1';
+const VERSION = '2.9.2';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -278,8 +278,56 @@ const DB = {
     }
     const it = clone(this.items.get(id)); fn(it); await this.saveItem(it); return it;
   },
+  // Safe read-modify-write for one shared list (categories, shelves, rotate…): fn gets the latest copy
+  // and returns the new one, so two people adding or renaming at once both land
+  async editMeta(key, fn) {
+    if (this.mode === 'cloud' && navigator.onLine) {
+      const { doc, runTransaction } = this.fb; const ref = doc(this.fb.db, this.path());
+      try {
+        let out;
+        await runTransaction(this.fb.db, async tx => {
+          const snap = await tx.get(ref); const cur = snap.exists() ? snap.data()[key] : undefined;
+          out = fn(clone(cur ?? this.meta[key] ?? []));
+          tx.set(ref, { [key]: out }, { merge: true });
+        });
+        this.meta[key] = out; this.persistLocal(); render(); return out;
+      } catch (e) { console.warn(e); }
+    }
+    const out = fn(clone(this.meta[key] ?? [])); await this.saveMeta({ [key]: out }); return out;
+  },
   path(sub) { return `households/${CFG.household || 'spencer'}` + (sub ? '/' + sub : ''); }
 };
+// What someone changed on an item card (compared with how it looked when they opened it), applied on top
+// of the latest copy. So if someone else took one out while the card was open, both changes count.
+const sameJ = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const SKIP_F = new Set(['id', 'lots', 'codes', 'kinds', 'updatedAt', 'updatedBy', 'imgCloud', 'checkedAt']);
+function applyEdits(x, o, d) {
+  for (const f of new Set([...Object.keys(o), ...Object.keys(d)])) {
+    if (SKIP_F.has(f) || sameJ(o[f], d[f])) continue;
+    if (d[f] === undefined) delete x[f]; else x[f] = clone(d[f]);
+  }
+  // barcodes and kinds: add the new ones, drop the removed ones, update the renamed or re-pictured ones
+  const oc = o.codes || [], dc = d.codes || [];
+  x.codes = [...new Set([...(x.codes || []).filter(c => !(oc.includes(c) && !dc.includes(c))), ...dc])];
+  x.kinds = { ...(x.kinds || {}) };
+  for (const c of oc) if (!dc.includes(c)) delete x.kinds[c];
+  for (const c of dc) if (!sameJ((o.kinds || {})[c], (d.kinds || {})[c])) x.kinds[c] = { ...(x.kinds[c] || {}), ...clone((d.kinds || {})[c] || {}) };
+  if (!Object.keys(x.kinds).length) delete x.kinds;
+  // batches: change each by what this person changed it by
+  const ol = new Map((o.lots || []).map(l => [l.id, l])), dl = new Map((d.lots || []).map(l => [l.id, l]));
+  let lots = (x.lots || []).map(l => ({ ...l }));
+  for (const [lid, l] of dl) {
+    const was = ol.get(lid), xl = lots.find(y => y.id === lid);
+    if (!was) { lots.push(clone(l)); continue; }
+    const delta = l.qty - was.qty;
+    if (xl) {
+      xl.qty += delta;
+      for (const k of ['exp', 'code', 'store']) if (!sameJ(was[k], l[k])) { if (l[k]) xl[k] = l[k]; else delete xl[k]; }
+    } else if (delta > 0) lots.push({ ...clone(l), qty: delta });   // someone used that batch up meanwhile; keep what was added
+  }
+  for (const [lid, was] of ol) if (!dl.has(lid)) { const xl = lots.find(y => y.id === lid); if (xl) xl.qty -= was.qty; }
+  x.lots = mergeLots(lots.filter(l => l.qty > 0));
+}
 /* ───────────── On-device storage for the full copy (IndexedDB: much roomier than localStorage) ───────────── */
 const idb = (() => {
   let p;
@@ -655,6 +703,7 @@ function openItem(id, preset = {}, opts = {}) {
   const d = isNew ? { id: uid(), name: '', cat: activeCat || DB.meta.cats[0].id, lots: [], par: 1, loc: '', img: '', codes: [], store: 'costco', notes: '', order: 999, ...preset }
                   : clone(DB.items.get(id));
   if (!d) return;
+  const orig = isNew ? null : clone(d);   // how it looked when opened, so Save sends only what changed
   if (isNew && !d.lots.length) d.lots.push({ id: uid('l'), exp: '', qty: 1 });
   d.lots.sort((x, y) => (expDate(x.exp) || 9e15) - (expDate(y.exp) || 9e15));   // soonest first, like the picture
   const body = openSheet(`
@@ -806,8 +855,10 @@ function openItem(id, preset = {}, opts = {}) {
     if (d.img && d.img === (d.kinds || {})[c]?.img) d.img = '';   // that photo came from this kind
     dropKind(d, c); drawKinds(); drawHero(); toast('Barcode removed (tap Save to keep it that way)'); });
   // scanning or typing a kind saves what's on screen first, then comes back here
-  const attach = async code => { if (!collect()) return; await DB.saveItem(d); attachKind(d.id, code); };
-  $('#fScanKind', body).onclick = async () => { if (!collect()) return; await DB.saveItem(d); openScanner({ attach: d.id }); };
+  // an item someone else may have open too: apply just these edits to the latest copy
+  const saveEdits = async () => { if (orig && DB.items.has(d.id)) return DB.mutate(d.id, x => applyEdits(x, orig, d)); return DB.saveItem(d); };
+  const attach = async code => { if (!collect()) return; await saveEdits(); attachKind(d.id, code); };
+  $('#fScanKind', body).onclick = async () => { if (!collect()) return; await saveEdits(); openScanner({ attach: d.id }); };
   $('#fTypeKind', body).onclick = () => { $('#fTypeRow', body).classList.toggle('hidden'); $('#fTyped', body).focus(); };
   $('#fTypedGo', body).onclick = () => { const v = $('#fTyped', body).value.replace(/\s/g, ''); if (v) attach(normCode(v)); };
   $('#fSave', body).onclick = async () => {
@@ -819,8 +870,8 @@ function openItem(id, preset = {}, opts = {}) {
       if (r?.merged) { const q = qtyOf(d); if (q) logEvent({ type: 'adjust', id: r.merged.id, name: r.merged.name, cat: r.merged.cat, qty: q });
         closeSheet(); return toast(`Added to ${r.merged.name} ✿`); }
     }
-    await DB.saveItem(d);
-    const delta = qtyOf(d) - qtyBefore;
+    await saveEdits();
+    const delta = qtyOf(d) - (orig ? qtyOf(orig) : qtyBefore);
     if (delta) logEvent({ type: 'adjust', id: d.id, name: d.name, cat: d.cat, qty: delta });
     closeSheet(); toast(isNew ? 'Added ✿' : 'Saved ✿');
   };
@@ -1397,7 +1448,7 @@ function openTidy() {
     if (k) { $$('[data-keep]', k.closest('.dupcard')).forEach(x => x.classList.toggle('keep', x === k)); return; }
     const nb = e.target.closest('[data-not]');
     if (nb) { const q = pairs[nb.dataset.not];
-      await DB.saveMeta({ notDupes: [...new Set([...(DB.meta.notDupes || []), pairKey(q.a.id, q.b.id)])] });
+      await DB.editMeta('notDupes', a => [...new Set([...a, pairKey(q.a.id, q.b.id)])]);
       nb.closest('.dupcard').remove(); toast("Got it, we won't ask about those again"); return; }
     const cb = e.target.closest('[data-comb]');
     if (cb) { const card = cb.closest('.dupcard'), q = pairs[cb.dataset.comb];
@@ -1619,13 +1670,14 @@ function openSettings() {
     const sb = e.target.closest('[data-style-pick]');
     if (sb) { setStyle(sb.dataset.stylePick); drawLooks(); }
     const sm = e.target.dataset.sm, sp = e.target.dataset.sp;
-    if (sm != null || sp != null) { const sh = clone(DB.meta.shelves), i = sm ?? sp; sh[i].rows = Math.max(1, Math.min(12, sh[i].rows + (sp != null ? 1 : -1))); await DB.saveMeta({ shelves: sh }); drawShelves(); }
+    if (sm != null || sp != null) { const i = sm ?? sp, sid = DB.meta.shelves[i]?.id;
+      await DB.editMeta('shelves', sh => { const s = sh.find(x => x.id === sid); if (s) s.rows = Math.max(1, Math.min(12, s.rows + (sp != null ? 1 : -1))); return sh; }); drawShelves(); }
   });
   $('#stSplash', body).onchange = e => dev.set('splash', e.target.checked);
   $('#stReplay', body).onclick = () => { closeSheet(); setTimeout(() => location.reload(), 300); };
-  $('#shAdd', body).onclick = async () => { const sh = clone(DB.meta.shelves); const last = sh.at(-1)?.id || '@';
-    sh.push({ id: String.fromCharCode(last.charCodeAt(0) + 1), rows: 5 }); await DB.saveMeta({ shelves: sh }); drawShelves(); };
-  $('#shDel', body).onclick = async () => { if (DB.meta.shelves.length > 1 && confirm('Remove the last shelf?')) { await DB.saveMeta({ shelves: DB.meta.shelves.slice(0, -1) }); drawShelves(); } };
+  $('#shAdd', body).onclick = async () => { await DB.editMeta('shelves', sh => { const last = sh.at(-1)?.id || '@';
+    sh.push({ id: String.fromCharCode(last.charCodeAt(0) + 1), rows: 5 }); return sh; }); drawShelves(); };
+  $('#shDel', body).onclick = async () => { if (DB.meta.shelves.length > 1 && confirm('Remove the last shelf?')) { await DB.editMeta('shelves', sh => sh.length > 1 ? sh.slice(0, -1) : sh); drawShelves(); } };
   const saveEmails = () => DB.saveMeta({ emails: [$('#stE1', body).value.trim(), $('#stE2', body).value.trim()] });
   $('#stE1', body).onchange = saveEmails; $('#stE2', body).onchange = saveEmails;
   $('#stDay', body).onchange = e => DB.saveMeta({ reportDay: +e.target.value });
@@ -1634,7 +1686,7 @@ function openSettings() {
   $('#stCatGo', body).onclick = async () => { const n = $('#stCat', body).value.trim(); if (!n) return;
     if (DB.meta.cats.some(c => c.name.toLowerCase() === n.toLowerCase())) return toast('Already have that one');
     let id = n.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'cat'; while (DB.meta.cats.some(c => c.id === id)) id += '-2';
-    await DB.saveMeta({ cats: [...DB.meta.cats, { id, name: n }] }); $('#stCat', body).value = ''; drawCats(); toast('Category added ✿'); };
+    await DB.editMeta('cats', cats => cats.some(c => c.id === id) ? cats : [...cats, { id, name: n }]); $('#stCat', body).value = ''; drawCats(); toast('Category added ✿'); };
   // rename in place (the category keeps its id, so its items stay with it); remove after moving its items
   const catCount = id => [...DB.items.values()].filter(i => i.cat === id).length;
   function drawCats(opening) {
@@ -1654,7 +1706,7 @@ function openSettings() {
     if (!name) { inp.value = cur.name; return; }
     if (name === cur.name) return;
     if (DB.meta.cats.some(c => c.id !== id && c.name.toLowerCase() === name.toLowerCase())) { inp.value = cur.name; return toast('Already have one called that'); }
-    await DB.saveMeta({ cats: DB.meta.cats.map(c => c.id === id ? { ...c, name } : c) }); drawCats(); toast('Renamed ✿');
+    await DB.editMeta('cats', cats => cats.map(c => c.id === id ? { ...c, name } : c)); drawCats(); toast('Renamed ✿');
   });
   $('#stCats', body).addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest('.catname')) e.target.blur(); });
   $('#stCats', body).addEventListener('click', async e => {
@@ -1665,8 +1717,8 @@ function openSettings() {
     const id = yes.dataset.catyes, to = $('[data-catto]', body)?.value, name = DB.meta.cats.find(c => c.id === id)?.name;
     const moving = [...DB.items.values()].filter(i => i.cat === id);
     if (moving.length && !to) return;
-    for (const it of moving) await DB.saveItem({ ...clone(it), cat: to });
-    await DB.saveMeta({ cats: DB.meta.cats.filter(c => c.id !== id) });
+    for (const it of moving) await DB.mutate(it.id, x => { x.cat = to; });
+    await DB.editMeta('cats', cats => cats.filter(c => c.id !== id));
     if (activeCat === id) activeCat = null;
     drawCats(); toast(moving.length ? `${name} removed · items moved to ${DB.meta.cats.find(c => c.id === to)?.name}` : `${name} removed`);
   });

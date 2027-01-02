@@ -173,7 +173,9 @@ function rstate(r) {
   if (days <= 30) return { days, cls: 'xsoon', label: days === 0 ? 'due today' : `due in ${days} day${days === 1 ? '' : 's'}` };
   return { days, cls: '', label: `by ${mon}` };
 }
-async function saveRot(list) { await DB.saveMeta({ rotate: list }); }
+// change one entry on the latest copy of the list, so two people editing at once don't undo each other
+const editRot = fn => DB.editMeta('rotate', fn);
+const putRot = r => editRot(a => a.some(x => x.id === r.id) ? a.map(x => x.id === r.id ? r : x) : [...a, r]);
 function openRotate() {
   const list = rotList().map(r => ({ r, s: rstate(r) })).sort((a, b) => a.s.days - b.s.days);
   const fam = +DB.meta.familySize || 4, goal = fam * 14;
@@ -192,12 +194,13 @@ function openRotate() {
     const ed = e.target.closest('[data-redit]'); if (ed) return openRotEdit(ed.dataset.redit);
     const dn = e.target.closest('[data-rdone]'); if (!dn) return;
     const all = rotList(), r = all.find(x => x.id === dn.dataset.rdone); if (!r) return;
-    const prev = r.last || ''; r.last = today(); await saveRot(all);
+    const prev = r.last || ''; r.last = today();
+    await editRot(a => a.map(x => x.id === r.id ? { ...x, last: r.last } : x));
     const unlog = S.logEvent({ type: 'refresh', id: 'r:' + r.id, name: r.name, qty: 1 });
     openRotate();
     const next = dueOf(r).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
     S.toastUndo(`${r.name} refreshed ✿ next by ${next}`, async () => {
-      const a = rotList(), x = a.find(y => y.id === r.id); if (x) { if (prev) x.last = prev; else delete x.last; await saveRot(a); }
+      await editRot(a => a.map(x => { if (x.id !== r.id) return x; const y = { ...x }; if (prev) y.last = prev; else delete y.last; return y; }));
       await unlog(); openRotate();
     });
   });
@@ -231,10 +234,10 @@ function openRotEdit(id) {
     Object.assign(r, { name, kind: f('Kind').value, every: +f('Every').value, qty: f('Qty').value === '' ? '' : +f('Qty').value, unit: f('Unit').value,
       last: f('Last').value || '', loc: f('Loc').value.trim(), notes: f('Notes').value.trim() });
     if (!r.last) delete r.last;
-    await saveRot(isNew ? [...all, r] : all.map(x => x.id === r.id ? r : x));
+    await putRot(r);
     S.toast(isNew ? 'Added ✿' : 'Saved ✿'); openRotate();
   };
-  if (!isNew) f('Del').onclick = async () => { if (!confirm(`Remove ${r.name}?`)) return; await saveRot(all.filter(x => x.id !== r.id)); S.toast('Removed'); openRotate(); };
+  if (!isNew) f('Del').onclick = async () => { if (!confirm(`Remove ${r.name}?`)) return; await editRot(a => a.filter(x => x.id !== r.id)); S.toast('Removed'); openRotate(); };
 }
 
 /* ═════════════════ Siri Shortcuts ═════════════════
